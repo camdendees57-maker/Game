@@ -220,6 +220,17 @@ const clothMat = new THREE.MeshStandardMaterial({ color: 0x3a6ea5 });
 const bloodMat = new THREE.MeshBasicMaterial({ color: 0x8f0000 });
 const rimMat = new THREE.MeshBasicMaterial({ color: 0x7a0000, side: THREE.DoubleSide });
 const holeMat = new THREE.MeshBasicMaterial({ color: 0x100000, side: THREE.DoubleSide });
+const tendonMats = [
+  new THREE.MeshStandardMaterial({ color: 0x8e2630, roughness: 0.82, transparent: true, opacity: 0.96 }),
+  new THREE.MeshStandardMaterial({ color: 0xc45a62, roughness: 0.72, transparent: true, opacity: 0.92 }),
+  new THREE.MeshStandardMaterial({ color: 0x5b111b, roughness: 0.9, transparent: true, opacity: 0.96 })
+];
+const tendonGeo = new THREE.CylinderGeometry(0.72, 1, 1, 6, 1);
+const tendons = [];
+const tendonUp = new THREE.Vector3(0, 1, 0);
+const tendonStart = new THREE.Vector3(), tendonEnd = new THREE.Vector3();
+const tendonDir = new THREE.Vector3(), tendonSide = new THREE.Vector3();
+const tendonPoint = new THREE.Vector3();
 
 // blood droplets (points) + ground splats
 const NP = 700, pPos = new Float32Array(NP * 3).fill(-999), pVel = new Float32Array(NP * 3), pLife = new Float32Array(NP);
@@ -258,6 +269,8 @@ const vA = new THREE.Vector3(), vB = new THREE.Vector3(), hv = new THREE.Vector3
 
 function spawnDoll() {
   dollObjs.forEach(o => scene.remove(o));
+  for (const strand of tendons) strand.material.dispose();
+  tendons.length = 0;
   dollObjs.length = P.length = C.length = bones.length = bleeders.length = holes.length = pointMesh.length = 0;
   dollSpawnGrace = 1.25; // keep the freshly spawned dummy upright while it settles
   // x, y, z, mass, radius
@@ -360,6 +373,68 @@ function addHole(mesh, wp, n) {
   if (holes.length > 60) { const o = holes.shift(); if (o.parent) o.parent.remove(o); }
 }
 
+// Elastic connective-tissue bundles bridge torn joints and stretch like cheese.
+function createTendons(c) {
+  const strandCount = 6, segmentCount = 5;
+  for (let strandIndex = 0; strandIndex < strandCount; strandIndex++) {
+    const material = tendonMats[strandIndex % tendonMats.length].clone();
+    const segments = [];
+    for (let j = 0; j < segmentCount; j++) {
+      const mesh = new THREE.Mesh(tendonGeo, material);
+      scene.add(mesh);
+      segments.push(mesh);
+      dollObjs.push(mesh);
+    }
+    tendons.push({ a: c.a, b: c.b, segments, material,
+      offset: (strandIndex - (strandCount - 1) / 2) * 0.014,
+      phase: Math.random() * Math.PI * 2, life: 1 });
+  }
+}
+
+function updateTendons(dt) {
+  for (let i = tendons.length - 1; i >= 0; i--) {
+    const strand = tendons[i];
+    const a = P[strand.a].p, b = P[strand.b].p;
+    tendonDir.subVectors(b, a);
+    const distance = tendonDir.length();
+    if (distance > 1.35) strand.life = Math.max(0, strand.life - dt * 1.8);
+    if (strand.life <= 0) {
+      for (const mesh of strand.segments) {
+        scene.remove(mesh);
+        const oi = dollObjs.indexOf(mesh);
+        if (oi !== -1) dollObjs.splice(oi, 1);
+      }
+      strand.material.dispose();
+      tendons.splice(i, 1);
+      continue;
+    }
+    tendonDir.normalize();
+    const axis = Math.abs(tendonDir.y) < 0.9 ? tendonUp : vA.set(1, 0, 0);
+    tendonSide.crossVectors(tendonDir, axis).normalize();
+    const sag = Math.min(0.22, distance * 0.12);
+    const wave = Math.sin(performance.now() * 0.006 + strand.phase) * 0.012;
+    const count = strand.segments.length;
+    const previous = new THREE.Vector3();
+    for (let j = 0; j <= count; j++) {
+      const t = j / count;
+      tendonPoint.lerpVectors(a, b, t);
+      tendonPoint.y -= Math.sin(Math.PI * t) * sag;
+      tendonPoint.addScaledVector(tendonSide,
+        Math.sin(t * Math.PI * 2 + strand.phase) * (0.018 + wave) + strand.offset);
+      if (j > 0) {
+        const mesh = strand.segments[j - 1];
+        tendonDir.subVectors(tendonPoint, previous);
+        const length = tendonDir.length();
+        mesh.position.copy(previous).add(tendonPoint).multiplyScalar(0.5);
+        mesh.quaternion.setFromUnitVectors(tendonUp, tendonDir.normalize());
+        mesh.scale.set(0.012, length, 0.012);
+      }
+      previous.copy(tendonPoint);
+    }
+    strand.material.opacity = 0.96 * strand.life;
+  }
+}
+
 function rip(idx) {
   let best = null, bs = 0;
   for (const c of C) {
@@ -369,6 +444,7 @@ function rip(idx) {
   }
   if (!best) return;
   best.broken = true;
+  createTendons(best);
   buildSkip();
   ripSfx();
   const bone = bones.find(b => b.c === best);
@@ -378,6 +454,7 @@ function rip(idx) {
   scene.add(bone.stump, bone.tip); dollObjs.push(bone.stump, bone.tip);
   vA.subVectors(P[best.b].p, P[best.a].p).normalize();
   spray(P[best.a].p, vA, 80, 3.5);
+  spray(P[best.b].p, vA.clone().negate(), 45, 2.6);
   bleeders.push({ i: best.a, t: 8 }, { i: best.b, t: 8 });
 }
 
@@ -486,6 +563,9 @@ function updateGore(dt) {
       }
     }
   }
+
+  // Stretchy connective tissue follows the separated torn ends.
+  updateTendons(dt);
 
   // bleeding stumps
   for (let k = bleeders.length - 1; k >= 0; k--) {
