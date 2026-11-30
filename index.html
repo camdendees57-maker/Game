@@ -45,6 +45,7 @@
 <script type="module">
 import * as THREE from 'three';
 import { VRButton } from 'three/addons/webxr/VRButton.js';
+import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
 
 // ---------- Tuning (tweak these) ----------
 const CFG = {
@@ -216,6 +217,53 @@ const armGeo = new THREE.CapsuleGeometry(0.037, .45, 4, 10).rotateX(Math.PI / 2)
 const arms = [0, 1].map(() => new THREE.Mesh(armGeo, skin));
 scene.add(torso, head, ...arms);
 
+// Supplied Grinner player avatar. The fallback avatar remains visible until the FBX loads.
+const playerModelRoot = new THREE.Group();
+playerModelRoot.visible = false;
+scene.add(playerModelRoot);
+let playerModelLoaded = false;
+const grinnerLoader = new FBXLoader();
+const grinnerTextureLoader = new THREE.TextureLoader();
+grinnerTextureLoader.load('textures/Grinner_Albedo.png', texture => {
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.flipY = false;
+  grinnerLoader.load('models/Grinner.fbx', model => {
+    model.traverse(node => {
+      if (!node.isMesh) return;
+      node.castShadow = true;
+      node.receiveShadow = true;
+      node.material = new THREE.MeshStandardMaterial({
+        map: texture,
+        roughness: 0.82,
+        metalness: 0.02
+      });
+      if (node.geometry && !node.geometry.attributes.normal) node.geometry.computeVertexNormals();
+    });
+
+    // Normalize the source asset to a consistent player height and put its feet at y=0.
+    model.updateMatrixWorld(true);
+    const bounds = new THREE.Box3().setFromObject(model);
+    const size = new THREE.Vector3();
+    bounds.getSize(size);
+    const targetHeight = 1.62;
+    const scale = targetHeight / Math.max(size.y, 0.001);
+    model.scale.setScalar(scale);
+    model.position.y = -bounds.min.y * scale;
+    playerModelRoot.add(model);
+    playerModelRoot.visible = true;
+    playerModelLoaded = true;
+
+    // Hide the procedural placeholder once the supplied avatar is ready.
+    torso.visible = false;
+    head.visible = false;
+    arms.forEach(arm => arm.visible = false);
+  }, undefined, error => {
+    console.error('Could not load Grinner.fbx; keeping fallback avatar.', error);
+  });
+}, undefined, error => {
+  console.error('Could not load Grinner_Albedo.png; keeping fallback avatar.', error);
+});
+
 let bodyYaw = 0;
 const mHead = new THREE.Vector3(), mHand = new THREE.Vector3(), mSh = new THREE.Vector3(),
       mDir = new THREE.Vector3(), mRight = new THREE.Vector3();
@@ -230,11 +278,17 @@ function updateModel(dt) {
     diff = Math.atan2(Math.sin(diff), Math.cos(diff));
     bodyYaw += diff * Math.min(1, 6 * dt);
   }
-  torso.position.set(mHead.x, mHead.y - (mode === 'JOYSTICK' ? 0.39 : 0.45), mHead.z);
-  torso.scale.set(1, mode === 'JOYSTICK' ? .82 : 1, 1);
+  // Identical player height in Gorilla and Joystick modes.
+  torso.position.set(mHead.x, mHead.y - 0.45, mHead.z);
+  torso.scale.set(1, 1, 1);
   torso.rotation.y = bodyYaw;
   head.position.copy(mHead);
   camera.getWorldQuaternion(head.quaternion);
+
+  if (playerModelLoaded) {
+    playerModelRoot.position.set(rig.position.x, rig.position.y, rig.position.z);
+    playerModelRoot.rotation.y = bodyYaw;
+  }
   mRight.set(Math.cos(bodyYaw), 0, -Math.sin(bodyYaw));
 
   hands.forEach((h, i) => {
