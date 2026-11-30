@@ -12,6 +12,9 @@
   #warn { font-family: Inter,system-ui,sans-serif; background: radial-gradient(ellipse at center,#351018 0%,#12070b 52%,#050609 100%) !important; }
   #warn button { cursor: pointer; font-weight: 800; letter-spacing: .04em; box-shadow: 0 8px 28px rgba(0,0,0,.35); transition: transform .15s,filter .15s; }
   #warn button:hover { transform: translateY(-2px); filter: brightness(1.2); }
+  #combatHud { position:fixed; right:14px; top:14px; width:220px; padding:12px; border:1px solid rgba(255,65,75,.55); border-radius:12px; background:rgba(8,10,16,.82); box-shadow:0 0 22px rgba(210,15,35,.2); font-size:12px; pointer-events:none; }
+  #healthTrack { height:9px; margin-top:7px; background:#29151b; border-radius:9px; overflow:hidden; }
+  #healthFill { width:100%; height:100%; background:linear-gradient(90deg,#ff263f,#ff9a55); transition:width .12s; }
 </style>
 <script type="importmap">
 { "imports": {
@@ -27,8 +30,9 @@
   <b>GORILLA mode:</b> touch the ground/walls with your hands and push away. Let go while swinging to launch.<br>
   <b>JOYSTICK mode:</b> left stick = walk, B/Y = jump.<br>
   <b>A/X</b> = switch mode &nbsp;|&nbsp; <b>Right stick</b> = snap turn<br>
-  <b>Punch</b> the dummy fast = bloody hole &nbsp;|&nbsp; <b>Hold grip</b> near a limb and <b>yank hard</b> = rip it off &nbsp;|&nbsp; <b>Click a stick</b> = new dummy
+  <b>Right trigger:</b> pistol &nbsp;|&nbsp; <b>Left trigger:</b> blade &nbsp;|&nbsp; <b>Punch:</b> damage &nbsp;|&nbsp; <b>Grip + yank:</b> rip limb &nbsp;|&nbsp; <b>Click stick:</b> respawn
 </div>
+<div id="combatHud"><b style="color:#ff5965;letter-spacing:.12em">ARENA TARGET</b><div id="enemyStatus">ACTIVE · 100 HP</div><div id="healthTrack"><div id="healthFill"></div></div><div style="color:#aeb8c8;margin-top:7px">Right trigger: pistol · Left trigger: blade<br>Thumbstick click: respawn target</div></div>
 
 <div id="warn" style="position:fixed;inset:0;z-index:10;background:#120000;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px;gap:16px">
   <div style="font-size:42px;font-weight:800;color:#e01b1b">&#9888; GRAPHIC CONTENT WARNING</div>
@@ -199,6 +203,41 @@ const hands = [0, 1].map(i => {
   return h;
 });
 
+// ---------- VR weapons ----------
+const weaponMat = new THREE.MeshStandardMaterial({ color: 0x283341, metalness: .82, roughness: .25 });
+const weaponDark = new THREE.MeshStandardMaterial({ color: 0x111820, metalness: .55, roughness: .42 });
+const weaponGlow = new THREE.MeshStandardMaterial({ color: 0xff334f, emissive: 0x9d1027, emissiveIntensity: 2.2 });
+const weaponGroups = [];
+hands.forEach(h => {
+  const group = new THREE.Group();
+  h.grip.add(group);
+  if (i === 0) {
+    const blade = new THREE.Mesh(new THREE.BoxGeometry(.035,.035,.42), weaponGlow);
+    blade.position.set(0,0,-.27);
+    const guard = new THREE.Mesh(new THREE.BoxGeometry(.16,.045,.055), weaponMat);
+    guard.position.set(0,0,-.045);
+    const handle = new THREE.Mesh(new THREE.CylinderGeometry(.025,.03,.18,10), weaponDark);
+    handle.rotation.x = Math.PI/2; handle.position.z=.055;
+    group.add(blade,guard,handle);
+    group.position.set(0,-.025,-.02);
+    h.weaponType = 'blade';
+  } else {
+    const body = new THREE.Mesh(new THREE.BoxGeometry(.095,.105,.24), weaponMat);
+    body.position.set(0,-.025,-.12);
+    const gripMesh = new THREE.Mesh(new THREE.BoxGeometry(.07,.15,.085), weaponDark);
+    gripMesh.position.set(0,-.12,-.055); gripMesh.rotation.x=-.18;
+    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(.022,.022,.16,12), weaponDark);
+    barrel.rotation.x=Math.PI/2; barrel.position.set(0,.015,-.29);
+    const sight = new THREE.Mesh(new THREE.BoxGeometry(.035,.025,.06), weaponGlow);
+    sight.position.set(0,.045,-.19);
+    group.add(body,gripMesh,barrel,sight);
+    group.position.set(0,-.035,-.02);
+    h.weaponType = 'pistol';
+  }
+  group.visible = false;
+  weaponGroups.push(group);
+});
+
 // ---------- Player model (simple placeholder) ----------
 const skin = new THREE.MeshStandardMaterial({ color: 0x86604b, roughness: .82 });
 const suitMat = new THREE.MeshStandardMaterial({ color: 0x252d3c, metalness: .35, roughness: .58 });
@@ -292,6 +331,7 @@ function updateModel(dt) {
   mRight.set(Math.cos(bodyYaw), 0, -Math.sin(bodyYaw));
 
   hands.forEach((h, i) => {
+    if (weaponGroups[i]) weaponGroups[i].visible = !!h.grip.visible;
     const arm = arms[i];
     arm.visible = h.grip.visible;
     if (!arm.visible) return;
@@ -355,7 +395,16 @@ function splat(x, z) {
 // verlet points + distance constraints
 const P = [], C = [], bones = [], bleeders = [], holes = [], dollObjs = [], pointMesh = [], jointMeshes = [];
 let headMesh;
-let dollSpawnGrace = 0; // brief upright settling period after spawning
+let dollSpawnGrace = 0;
+let dollHealth = 100, dollAlive = true, dollAttackCooldown = 0, dollRespawnTimer = 0;
+let playerHitCooldown = 0;
+const projectiles = [];
+const enemyStatusEl = document.getElementById('enemyStatus');
+const healthFillEl = document.getElementById('healthFill');
+function refreshEnemyHud() {
+  if (enemyStatusEl) enemyStatusEl.textContent = dollAlive ? `ACTIVE · ${Math.ceil(dollHealth)} HP` : 'DOWN · RESPAWNING';
+  if (healthFillEl) healthFillEl.style.width = `${Math.max(0,dollHealth)}%`;
+}
 const vA = new THREE.Vector3(), vB = new THREE.Vector3(), hv = new THREE.Vector3(), vC = new THREE.Vector3();
 
 function spawnDoll() {
@@ -363,7 +412,9 @@ function spawnDoll() {
   for (const strand of tendons) strand.material.dispose();
   tendons.length = 0;
   dollObjs.length = P.length = C.length = bones.length = bleeders.length = holes.length = pointMesh.length = jointMeshes.length = 0;
-  dollSpawnGrace = 1.25; // keep the freshly spawned dummy upright while it settles
+  dollSpawnGrace = 0.45;
+  dollHealth = 100; dollAlive = true; dollAttackCooldown = 1.0; dollRespawnTimer = 0;
+  refreshEnemyHud();
   // x, y, z, mass, radius
   const pts = [[0,1.78,0,2,.115],[0,1.48,0,4,.09],[0,1.0,0,8,.115],[-.31,1.43,0,1,.065],[-.59,1.19,0,1,.055],
                [.31,1.43,0,1,.065],[.59,1.19,0,1,.055],[-.14,.55,0,1.5,.075],[-.14,.06,0,1,.065],[.14,.55,0,1.5,.075],[.14,.06,0,1,.065]];
@@ -561,6 +612,7 @@ function rip(idx) {
 
 // ---------- per-frame gore update ----------
 function updateGore(dt) {
+  updateCombat(dt);
   // hands: grab (grip button) = pull limbs, punch (fast swing) = hole + blood
   for (const h of hands) {
     if (!h.grip.visible) { h.held = -1; h.pv = false; continue; }
@@ -594,6 +646,7 @@ function updateGore(dt) {
         vC.copy(hv).normalize();
         q.o.addScaledVector(hv, -dt * 0.7 / Math.sqrt(q.m));
         spray(q.p, vC, 58, 3.4);
+        damageDoll(8, hv.clone().normalize(), q.p.clone());
         punchSfx();
         vB.subVectors(vA, q.p).normalize();
         addHole(pointMesh[bi], vB.clone().multiplyScalar(q.r).add(q.p), vB);
@@ -710,6 +763,108 @@ function updateGore(dt) {
   }
   headMesh.position.copy(P[0].p);
   for(const joint of jointMeshes) { const q=P[joint.userData.pointIndex]; if(q) joint.position.copy(q.p); }
+}
+
+function damageDoll(amount, impulse = null, hitPoint = null) {
+  if (!dollAlive) return;
+  dollHealth = Math.max(0, dollHealth - amount);
+  if (hitPoint) {
+    const nearest = P.reduce((best,q,i) => {
+      const d=q.p.distanceToSquared(hitPoint);
+      return d<best.d ? {d,i} : best;
+    }, {d:Infinity,i:0});
+    const q=P[nearest.i];
+    if (impulse) { q.p.addScaledVector(impulse,0.055); q.o.addScaledVector(impulse,-0.025); }
+  }
+  spray(hitPoint || P[1].p, impulse || new THREE.Vector3(0,1,0), 18, 1.4);
+  punchSfx();
+  if (dollHealth <= 0) {
+    dollAlive = false;
+    dollRespawnTimer = 5;
+    // Knock the target down when its health is depleted; it is not killed by spawning.
+    P.forEach(q => { q.o.y += .16; q.o.x += (Math.random()-.5)*.12; });
+  }
+  refreshEnemyHud();
+}
+
+function firePistol(hand) {
+  const origin = new THREE.Vector3();
+  hand.grip.getWorldPosition(origin);
+  const dir = new THREE.Vector3(0,0,-1).applyQuaternion(hand.grip.getWorldQuaternion(new THREE.Quaternion())).normalize();
+  const mesh = new THREE.Mesh(new THREE.SphereGeometry(.035,10,8), weaponGlow);
+  mesh.position.copy(origin).addScaledVector(dir,.32);
+  scene.add(mesh);
+  projectiles.push({mesh, pos:mesh.position.clone(), vel:dir.multiplyScalar(27), life:2.2, damage:24});
+  noise(.055,1500,500,.8,.18,'highpass'); thump(180,75,.09,.28);
+}
+
+function updateCombat(dt) {
+  // Right trigger fires the pistol; left trigger performs a blade slash.
+  for (const h of hands) {
+    if (!h.grip.visible || !h.gp) continue;
+    const trigger = !!(h.gp.buttons[0] && h.gp.buttons[0].pressed);
+    if (trigger && !h.triggerWas) {
+      if (h.weaponType === 'pistol') firePistol(h);
+      else {
+        const wp = new THREE.Vector3(); h.grip.getWorldPosition(wp);
+        let best=-1, bd=.95;
+        P.forEach((q,i)=>{ const d=q.p.distanceTo(wp); if(d<bd){bd=d;best=i;} });
+        if (best>=0 && dollAlive) {
+          const dir = new THREE.Vector3(0,0,-1).applyQuaternion(h.grip.getWorldQuaternion(new THREE.Quaternion())).normalize();
+          damageDoll(18,dir,P[best].p.clone());
+          P[best].o.addScaledVector(dir,-.16);
+        }
+      }
+    }
+    h.triggerWas=trigger;
+  }
+  // Ballistic rounds travel through the arena and damage the nearest ragdoll point.
+  for(let i=projectiles.length-1;i>=0;i--){
+    const b=projectiles[i];
+    const old=b.pos.clone();
+    b.pos.addScaledVector(b.vel,dt); b.life-=dt;
+    b.mesh.position.copy(b.pos);
+    let hit=-1, best=.12;
+    if(dollAlive) P.forEach((q,j)=>{ const d=q.p.distanceTo(b.pos); if(d<best){best=d;hit=j;} });
+    if(hit>=0){
+      damageDoll(b.damage,b.vel.clone().normalize(),P[hit].p.clone());
+      P[hit].o.addScaledVector(b.vel,-.018);
+      scene.remove(b.mesh); b.mesh.geometry.dispose(); projectiles.splice(i,1); continue;
+    }
+    if(b.life<=0){scene.remove(b.mesh);b.mesh.geometry.dispose();projectiles.splice(i,1);}
+  }
+  // Enemy movement and attacks. It remains alive until its health is depleted.
+  dollAttackCooldown=Math.max(0,dollAttackCooldown-dt);
+  playerHitCooldown=Math.max(0,playerHitCooldown-dt);
+  if(dollAlive && P.length>=11){
+    const playerPos=camera.getWorldPosition(new THREE.Vector3());
+    const center=P[2].p;
+    const toPlayer=new THREE.Vector3(playerPos.x-center.x,0,playerPos.z-center.z);
+    const distance=toPlayer.length();
+    if(distance>.0001) toPlayer.normalize();
+    // Gentle locomotion drive plus an upright spring keeps the target standing and pursuing.
+    if(distance>1.05){
+      const stride=Math.min(1.35,distance*.75)*dt;
+      for(const q of P){q.p.x+=toPlayer.x*stride;q.p.z+=toPlayer.z*stride;}
+    }
+    for(const [idx,targetY,strength] of [[0,1.72,2.8],[1,1.43,3.4],[2,1.0,3.0],[7,.55,1.4],[9,.55,1.4],[8,.07,2.0],[10,.07,2.0]]){
+      const q=P[idx]; q.p.y+=(targetY-q.p.y)*Math.min(1,strength*dt);
+    }
+    if(distance<1.65 && dollAttackCooldown<=0){
+      dollAttackCooldown=1.35;
+      if(playerHitCooldown<=0){
+        velocity.add(new THREE.Vector3(-toPlayer.x*3.2,1.1,-toPlayer.z*3.2));
+        playerHitCooldown=.65;
+        noise(.12,420,110,.9,.22); thump(90,38,.18,.3);
+      }
+      // A punch also gives the dummy a short forward lunge.
+      P[3].p.addScaledVector(toPlayer,.22); P[5].p.addScaledVector(toPlayer,.22);
+    }
+  }
+  if(!dollAlive){
+    dollRespawnTimer-=dt;
+    if(dollRespawnTimer<=0) spawnDoll();
+  }
 }
 spawnDoll();
 
