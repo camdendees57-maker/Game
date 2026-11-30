@@ -21,7 +21,20 @@
   Open in the Quest Browser, tap <b>Enter VR</b>.<br>
   <b>GORILLA mode:</b> touch the ground/walls with your hands and push away. Let go while swinging to launch.<br>
   <b>JOYSTICK mode:</b> left stick = walk, B/Y = jump.<br>
-  <b>A/X</b> = switch mode &nbsp;|&nbsp; <b>Right stick</b> = snap turn
+  <b>A/X</b> = switch mode &nbsp;|&nbsp; <b>Right stick</b> = snap turn<br>
+  <b>Punch</b> the dummy fast = bloody hole &nbsp;|&nbsp; <b>Hold grip</b> near a limb and <b>yank hard</b> = rip it off &nbsp;|&nbsp; <b>Click a stick</b> = new dummy
+</div>
+
+<div id="warn" style="position:fixed;inset:0;z-index:10;background:#120000;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px;gap:16px">
+  <div style="font-size:42px;font-weight:800;color:#e01b1b">&#9888; GRAPHIC CONTENT WARNING</div>
+  <div style="max-width:560px;font-size:18px;line-height:1.5">
+    This game is <b>very gory</b>. It contains blood, graphic violence and dismemberment.<br>
+    <b>Young people and sensitive people should not play.</b> You must be 18 or older.
+  </div>
+  <div style="display:flex;gap:12px;flex-wrap:wrap;justify-content:center">
+    <button id="agree" style="font-size:18px;padding:14px 22px;background:#b00000;color:#fff;border:0;border-radius:8px">I'm 18+ and I understand &mdash; Continue</button>
+    <button id="leave" style="font-size:18px;padding:14px 22px;background:#333;color:#fff;border:0;border-radius:8px">Leave</button>
+  </div>
 </div>
 
 <script type="module">
@@ -63,7 +76,11 @@ renderer.setPixelRatio(devicePixelRatio);
 renderer.setSize(innerWidth, innerHeight);
 renderer.xr.enabled = true;
 document.body.appendChild(renderer.domElement);
-document.body.appendChild(VRButton.createButton(renderer));
+document.getElementById('agree').onclick = () => {
+  document.getElementById('warn').remove();
+  document.body.appendChild(VRButton.createButton(renderer));
+};
+document.getElementById('leave').onclick = () => { location.href = 'about:blank'; };
 addEventListener('resize', () => {
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
@@ -111,7 +128,12 @@ const hands = [0, 1].map(i => {
   );
   grip.add(mesh);
   rig.add(grip);
-  return { grip, mesh, prev: new THREE.Vector3(), valid: false, touching: false, push: new THREE.Vector3() };
+  const h = { grip, mesh, prev: new THREE.Vector3(), valid: false, touching: false, push: new THREE.Vector3(),
+              hand: null, gp: null, pl: new THREE.Vector3(), pv: false, held: -1, cd: 0, rs: false };
+  const ctrl = renderer.xr.getController(i);
+  ctrl.addEventListener('connected', e => { h.hand = e.data.handedness; h.gp = e.data.gamepad; });
+  ctrl.addEventListener('disconnected', () => { h.hand = null; h.gp = null; });
+  return h;
 });
 
 // ---------- Player model (simple placeholder) ----------
@@ -152,7 +174,7 @@ function updateModel(dt) {
     arm.visible = h.grip.visible;
     if (!arm.visible) return;
     h.grip.getWorldPosition(mHand);
-    const side = Math.sign(mHand.clone().sub(mHead).dot(mRight)) || 1; // shoulder on the hand's side
+    const side = h.hand ? (h.hand === 'left' ? -1 : 1) : (i === 0 ? -1 : 1); // fixed shoulder per hand, never flips
     mSh.copy(mHead).addScaledVector(mRight, 0.2 * side);
     mSh.y -= 0.22;
     arm.position.lerpVectors(mSh, mHand, 0.5);
@@ -160,6 +182,214 @@ function updateModel(dt) {
     arm.lookAt(mHand);
   });
 }
+
+// ---------- GORE: ragdoll dummy ----------
+const fleshMat = new THREE.MeshStandardMaterial({ color: 0xd9a58a });
+const clothMat = new THREE.MeshStandardMaterial({ color: 0x3a6ea5 });
+const bloodMat = new THREE.MeshBasicMaterial({ color: 0x8f0000 });
+const rimMat = new THREE.MeshBasicMaterial({ color: 0x7a0000, side: THREE.DoubleSide });
+const holeMat = new THREE.MeshBasicMaterial({ color: 0x100000, side: THREE.DoubleSide });
+
+// blood droplets (points) + ground splats
+const NP = 700, pPos = new Float32Array(NP * 3).fill(-999), pVel = new Float32Array(NP * 3), pLife = new Float32Array(NP);
+const pGeo = new THREE.BufferGeometry();
+pGeo.setAttribute('position', new THREE.BufferAttribute(pPos, 3));
+const drops = new THREE.Points(pGeo, new THREE.PointsMaterial({ color: 0xb00000, size: 0.04 }));
+drops.frustumCulled = false;
+scene.add(drops);
+let pi = 0;
+function spray(p, dir, n, speed) {
+  for (let k = 0; k < n; k++) {
+    const i = (pi = (pi + 1) % NP) * 3;
+    pPos[i] = p.x; pPos[i + 1] = p.y; pPos[i + 2] = p.z;
+    pVel[i] = dir.x * speed + (Math.random() - 0.5) * 2;
+    pVel[i + 1] = dir.y * speed + Math.random() * 2;
+    pVel[i + 2] = dir.z * speed + (Math.random() - 0.5) * 2;
+    pLife[pi] = 1 + Math.random() * 1.5;
+  }
+}
+const splatGeo = new THREE.CircleGeometry(1, 10).rotateX(-Math.PI / 2), splats = [];
+let si = 0;
+function splat(x, z) {
+  let m = splats[si];
+  if (!m) { m = new THREE.Mesh(splatGeo, bloodMat); scene.add(m); splats[si] = m; }
+  m.position.set(x, 0.005 + (si % 9) * 0.0006, z);
+  const s = 0.04 + Math.random() * 0.12;
+  m.scale.set(s, 1, s);
+  si = (si + 1) % 220;
+}
+
+// verlet points + distance constraints
+const P = [], C = [], bones = [], bleeders = [], holes = [], dollObjs = [], pointMesh = [];
+let headMesh;
+const vA = new THREE.Vector3(), vB = new THREE.Vector3(), hv = new THREE.Vector3(), vC = new THREE.Vector3();
+
+function spawnDoll() {
+  dollObjs.forEach(o => scene.remove(o));
+  dollObjs.length = P.length = C.length = bones.length = bleeders.length = holes.length = pointMesh.length = 0;
+  // x, y, z, mass, radius
+  const pts = [[0,1.75,0,2,.11],[0,1.55,0,4,.08],[0,1.0,0,8,.1],[-.3,1.45,0,1,.05],[-.55,1.3,0,1,.05],
+               [.3,1.45,0,1,.05],[.55,1.3,0,1,.05],[-.12,.55,0,1.5,.07],[-.12,.05,0,1,.06],[.12,.55,0,1.5,.07],[.12,.05,0,1,.06]];
+  pts.forEach(([x, y, z, m, r]) => {
+    const p = new THREE.Vector3(x + (Math.random() - 0.5) * 0.1, y + 0.6, z + 0.3);
+    P.push({ p, o: p.clone(), m, r });
+  });
+  // a (body side), b (limb side), radius, material, breakable
+  const defs = [[1,0,.04,fleshMat,1],[1,2,.13,clothMat,0],[1,3,.05,fleshMat,1],[3,4,.045,fleshMat,1],[1,5,.05,fleshMat,1],
+                [5,6,.045,fleshMat,1],[2,7,.07,clothMat,1],[7,8,.06,clothMat,1],[2,9,.07,clothMat,1],[9,10,.06,clothMat,1]];
+  defs.forEach(([a, b, r, mat, br]) => {
+    const len = P[a].p.distanceTo(P[b].p);
+    const c = { a, b, len, br, broken: false };
+    const mesh = new THREE.Mesh(new THREE.CapsuleGeometry(r, Math.max(0.01, len - 2 * r), 4, 8).rotateX(Math.PI / 2), mat);
+    scene.add(mesh); dollObjs.push(mesh);
+    C.push(c); bones.push({ c, mesh, r });
+    pointMesh[b] = mesh;
+    if (!pointMesh[a]) pointMesh[a] = mesh;
+  });
+  headMesh = new THREE.Mesh(new THREE.SphereGeometry(0.11, 14, 10), fleshMat);
+  scene.add(headMesh); dollObjs.push(headMesh);
+  pointMesh[0] = headMesh;
+}
+
+function addHole(mesh, wp, n) {
+  const g = new THREE.Group();
+  g.add(new THREE.Mesh(new THREE.CircleGeometry(0.06, 12), rimMat));
+  const c = new THREE.Mesh(new THREE.CircleGeometry(0.035, 12), holeMat);
+  c.position.z = 0.002; g.add(c);
+  mesh.updateWorldMatrix(true, false);
+  g.position.copy(mesh.worldToLocal(wp.clone()));
+  mesh.add(g);
+  g.lookAt(wp.clone().add(n));
+  holes.push(g);
+  if (holes.length > 60) { const o = holes.shift(); if (o.parent) o.parent.remove(o); }
+}
+
+function rip(idx) {
+  let best = null, bs = 0;
+  for (const c of C) {
+    if (c.broken || !c.br || (c.a !== idx && c.b !== idx)) continue;
+    const s = P[c.a].p.distanceTo(P[c.b].p) / c.len;
+    if (s > bs) { bs = s; best = c; }
+  }
+  if (!best) return;
+  best.broken = true;
+  const bone = bones.find(b => b.c === best);
+  const capMat = bloodMat;
+  bone.stump = new THREE.Mesh(new THREE.SphereGeometry(bone.r * 1.1, 10, 8), capMat);
+  bone.tip = new THREE.Mesh(new THREE.SphereGeometry(bone.r * 1.1, 10, 8), capMat);
+  scene.add(bone.stump, bone.tip); dollObjs.push(bone.stump, bone.tip);
+  vA.subVectors(P[best.b].p, P[best.a].p).normalize();
+  spray(P[best.a].p, vA, 80, 3.5);
+  bleeders.push({ i: best.a, t: 8 }, { i: best.b, t: 8 });
+}
+
+// ---------- per-frame gore update ----------
+function updateGore(dt) {
+  // hands: grab (grip button) = pull limbs, punch (fast swing) = hole + blood
+  for (const h of hands) {
+    if (!h.grip.visible) { h.held = -1; h.pv = false; continue; }
+    h.grip.getWorldPosition(vA);
+    if (!h.pv) { h.pl.copy(h.grip.position); h.pv = true; }
+    hv.copy(h.grip.position).sub(h.pl).applyQuaternion(rig.quaternion).multiplyScalar(1 / dt);
+    h.pl.copy(h.grip.position);
+    const gripping = !!(h.gp && h.gp.buttons[1] && h.gp.buttons[1].pressed);
+    const click = !!(h.gp && h.gp.buttons[3] && h.gp.buttons[3].pressed);
+    if (click && !h.rs) spawnDoll();
+    h.rs = click;
+    h.cd -= dt;
+
+    if (!gripping) h.held = -1;
+    else if (h.held < 0) {
+      let bd = 0.2;
+      P.forEach((q, i) => { const d = q.p.distanceTo(vA); if (d < bd) { bd = d; h.held = i; } });
+    }
+    if (h.held >= 0) {
+      const q = P[h.held];
+      vB.subVectors(vA, q.p);
+      const dist = vB.length();
+      vB.multiplyScalar(0.4);
+      q.p.add(vB); q.o.addScaledVector(vB, 0.7);
+      if (dist > 0.4) rip(h.held);              // yank hard enough and it tears off
+    } else if (!gripping && h.cd <= 0 && hv.length() > 2.2) {
+      let bi = -1, bd = 1;
+      P.forEach((q, i) => { const d = q.p.distanceTo(vA) - q.r; if (d < 0.12 && d < bd) { bd = d; bi = i; } });
+      if (bi >= 0) {
+        const q = P[bi];
+        vC.copy(hv).normalize();
+        q.o.addScaledVector(hv, -dt * 0.7 / Math.sqrt(q.m));
+        spray(q.p, vC, 35, 3);
+        vB.subVectors(vA, q.p).normalize();
+        addHole(pointMesh[bi], vB.clone().multiplyScalar(q.r).add(q.p), vB);
+        h.cd = 0.2;
+      }
+    }
+  }
+
+  // physics
+  const g = -9.8 * dt * dt;
+  for (const q of P) {
+    const vx = (q.p.x - q.o.x) * 0.992, vy = (q.p.y - q.o.y) * 0.992, vz = (q.p.z - q.o.z) * 0.992;
+    q.o.copy(q.p);
+    q.p.x += vx; q.p.y += vy + g; q.p.z += vz;
+  }
+  for (let it = 0; it < 6; it++) {
+    for (const c of C) {
+      if (c.broken) continue;
+      const a = P[c.a], b = P[c.b];
+      vB.subVectors(b.p, a.p);
+      const d = vB.length() || 1e-6, k = (d - c.len) / d, wa = 1 / a.m, wb = 1 / b.m, s = wa + wb;
+      a.p.addScaledVector(vB, k * wa / s);
+      b.p.addScaledVector(vB, -k * wb / s);
+    }
+    for (const q of P) if (q.p.y < q.r) {
+      q.p.y = q.r; q.o.y = q.p.y;
+      q.o.x += (q.p.x - q.o.x) * 0.25; q.o.z += (q.p.z - q.o.z) * 0.25; // ground friction
+    }
+  }
+
+  // bleeding stumps
+  for (let k = bleeders.length - 1; k >= 0; k--) {
+    const b = bleeders[k];
+    b.t -= dt;
+    if (b.t <= 0) { bleeders.splice(k, 1); continue; }
+    vC.set((Math.random() - 0.5) * 0.6, -0.2, (Math.random() - 0.5) * 0.6);
+    spray(P[b.i].p, vC, 2, 0.6);
+  }
+
+  // droplets
+  for (let i = 0; i < NP; i++) {
+    if (pLife[i] <= 0) continue;
+    const j = i * 3;
+    pVel[j + 1] -= 9.8 * dt;
+    pPos[j] += pVel[j] * dt; pPos[j + 1] += pVel[j + 1] * dt; pPos[j + 2] += pVel[j + 2] * dt;
+    pLife[i] -= dt;
+    if (pPos[j + 1] < 0) {
+      if (Math.random() < 0.35) splat(pPos[j], pPos[j + 2]);
+      pLife[i] = 0;
+    }
+    if (pLife[i] <= 0) pPos[j + 1] = -999;
+  }
+  pGeo.attributes.position.needsUpdate = true;
+
+  // meshes follow the points
+  for (const m of bones) {
+    const c = m.c, a = P[c.a].p, b = P[c.b].p;
+    if (!c.broken) {
+      m.mesh.position.lerpVectors(a, b, 0.5);
+      m.mesh.scale.z = Math.min(a.distanceTo(b) / c.len, 1.8);
+      m.mesh.lookAt(b);
+    } else {
+      vB.subVectors(a, b).setLength(c.len * 0.9);   // severed piece keeps its own tube
+      m.mesh.position.copy(b).addScaledVector(vB, 0.5);
+      m.mesh.scale.z = 1;
+      m.tip.position.copy(b).add(vB);
+      m.stump.position.copy(a);
+      m.mesh.lookAt(vC.copy(b).add(vB));
+    }
+  }
+  headMesh.position.copy(P[0].p);
+}
+spawnDoll();
 
 // ---------- HUD (head-locked label) ----------
 const hudCanvas = document.createElement('canvas');
@@ -391,6 +621,7 @@ renderer.setAnimationLoop(() => {
   if (renderer.xr.isPresenting) {
     if (dt > 0) step(dt);
     updateModel(dt || 0.016);
+    updateGore(Math.max(dt, 0.008));
   }
   renderer.render(scene, camera);
 });
