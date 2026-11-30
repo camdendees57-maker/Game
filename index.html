@@ -3,10 +3,15 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Gorilla Locomotion Test</title>
+<title>RAGDOLL ARENA // VR</title>
 <style>
-  html, body { margin: 0; height: 100%; background: #111; overflow: hidden; font-family: system-ui, sans-serif; color: #fff; }
-  #info { position: fixed; top: 12px; left: 12px; right: 12px; font-size: 14px; line-height: 1.5; pointer-events: none; text-shadow: 0 1px 3px #000; }
+  html, body { margin: 0; height: 100%; background: #080b10; overflow: hidden; font-family: Inter, system-ui, sans-serif; color: #fff; }
+  #info { position: fixed; top: 14px; left: 14px; max-width: 390px; padding: 12px 15px; border: 1px solid rgba(255,65,75,.55); border-radius: 12px; background: linear-gradient(135deg,rgba(8,10,16,.88),rgba(35,8,14,.72)); box-shadow: 0 0 24px rgba(210,15,35,.18), inset 0 0 18px rgba(255,30,45,.06); font-size: 12px; line-height: 1.55; pointer-events: none; text-shadow: 0 1px 3px #000; backdrop-filter: blur(10px); }
+  #info b:first-child { color: #ff5965; letter-spacing: .16em; font-size: 13px; }
+  #info .sub { color: #aeb8c8; font-size: 10px; letter-spacing: .12em; text-transform: uppercase; }
+  #warn { font-family: Inter,system-ui,sans-serif; background: radial-gradient(ellipse at center,#351018 0%,#12070b 52%,#050609 100%) !important; }
+  #warn button { cursor: pointer; font-weight: 800; letter-spacing: .04em; box-shadow: 0 8px 28px rgba(0,0,0,.35); transition: transform .15s,filter .15s; }
+  #warn button:hover { transform: translateY(-2px); filter: brightness(1.2); }
 </style>
 <script type="importmap">
 { "imports": {
@@ -17,7 +22,7 @@
 </head>
 <body>
 <div id="info">
-  <b>Gorilla Locomotion Test</b><br>
+  <b>RAGDOLL ARENA</b><br><span class="sub">VR physics lab // build 2.0</span><br>
   Open in the Quest Browser, tap <b>Enter VR</b>.<br>
   <b>GORILLA mode:</b> touch the ground/walls with your hands and push away. Let go while swinging to launch.<br>
   <b>JOYSTICK mode:</b> left stick = walk, B/Y = jump.<br>
@@ -88,12 +93,20 @@ const punchSfx = () => { thump(120, 45, 0.18, 0.5); noise(0.12, 800, 300, 1, 0.3
 
 // ---------- Scene ----------
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x87b8e8);
-scene.fog = new THREE.Fog(0x87b8e8, 25, 110);
-scene.add(new THREE.HemisphereLight(0xffffff, 0x445566, 1.1));
-const sun = new THREE.DirectionalLight(0xffffff, 1.2);
-sun.position.set(5, 10, 3);
+scene.background = new THREE.Color(0x090d15);
+scene.fog = new THREE.FogExp2(0x111923, 0.012);
+scene.add(new THREE.HemisphereLight(0xb7d8ff, 0x251018, 1.25));
+const sun = new THREE.DirectionalLight(0xffd6cb, 2.0);
+sun.position.set(-7, 15, 8);
+sun.castShadow = true;
+sun.shadow.mapSize.set(1024, 1024);
 scene.add(sun);
+const redFill = new THREE.PointLight(0xff1838, 28, 34, 2);
+redFill.position.set(0, 5, -13); scene.add(redFill);
+const cyanFill = new THREE.PointLight(0x2c9dff, 18, 28, 2);
+cyanFill.position.set(10, 4, 2); scene.add(cyanFill);
+const arenaAccent = new THREE.MeshStandardMaterial({ color: 0x151d2a, metalness: .72, roughness: .34 });
+const trimMat = new THREE.MeshStandardMaterial({ color: 0x8d1528, emissive: 0x4a0612, emissiveIntensity: 1.8, metalness: .45, roughness: .3 });
 
 const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.05, 250);
 const rig = new THREE.Group();          // "player" origin = floor under the play space
@@ -102,8 +115,13 @@ rig.position.set(0, 0, 3);
 scene.add(rig);
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
-renderer.setPixelRatio(devicePixelRatio);
+renderer.setPixelRatio(Math.min(devicePixelRatio, 1.7));
 renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.15;
 renderer.xr.enabled = true;
 document.body.appendChild(renderer.domElement);
 document.getElementById('agree').onclick = () => {
@@ -119,22 +137,33 @@ addEventListener('resize', () => {
 });
 
 // ---------- World ----------
-const ground = new THREE.Mesh(
-  new THREE.PlaneGeometry(400, 400),
-  new THREE.MeshStandardMaterial({ color: 0x4d8a4d })
-);
-ground.rotation.x = -Math.PI / 2;
-scene.add(ground);
-scene.add(new THREE.GridHelper(400, 200, 0x2f5f2f, 0x3f773f));
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), new THREE.MeshStandardMaterial({ color: 0x171d27, metalness: .32, roughness: .78 }));
+ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
+const grid = new THREE.GridHelper(400, 200, 0x3b536c, 0x263444); grid.position.y = .008; scene.add(grid);
+// A raised, illuminated combat test ring makes the play space easier to read.
+const ring = new THREE.Mesh(new THREE.TorusGeometry(8.4, .055, 8, 96), trimMat);
+ring.rotation.x = Math.PI / 2; ring.position.set(0, .025, -6); scene.add(ring);
+for (let i=0;i<24;i++) {
+  const a=i/24*Math.PI*2, x=Math.cos(a)*8.4, z=-6+Math.sin(a)*8.4;
+  const marker=new THREE.Mesh(new THREE.BoxGeometry(.22,.035,.62), i%2?trimMat:arenaAccent);
+  marker.position.set(x,.025,z); marker.rotation.y=-a; scene.add(marker);
+}
+// Distant industrial wall panels add scale and depth.
+for(let i=0;i<18;i++){
+  const x=(i-9)*4.5;
+  const panel=new THREE.Mesh(new THREE.BoxGeometry(4.25,7,.35), arenaAccent);
+  panel.position.set(x,3.5,-42); panel.castShadow=true; scene.add(panel);
+  const stripe=new THREE.Mesh(new THREE.BoxGeometry(.055,6.5,.04), trimMat);
+  stripe.position.set(x-1.95,3.5,-41.79); scene.add(stripe);
+}
 
 const boxes = []; // AABB colliders
 function addBox(x, y, z, w, h, d, color) {
-  const m = new THREE.Mesh(
-    new THREE.BoxGeometry(w, h, d),
-    new THREE.MeshStandardMaterial({ color })
-  );
-  m.position.set(x, y + h / 2, z);
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshStandardMaterial({ color, metalness: .28, roughness: .62 }));
+  m.position.set(x, y + h / 2, z); m.castShadow = true; m.receiveShadow = true;
   scene.add(m);
+  const edge = new THREE.LineSegments(new THREE.EdgesGeometry(m.geometry), new THREE.LineBasicMaterial({ color: 0x75869c, transparent: true, opacity: .42 }));
+  edge.position.copy(m.position); edge.rotation.copy(m.rotation); scene.add(edge);
   boxes.push(new THREE.Box3().setFromObject(m));
 }
 
@@ -149,6 +178,8 @@ addBox(0, 5.0, -20, 5, 0.5, 5, 0xef476f);
 addBox(0, 0, -30, 40, 8, 1, 0x6c757d);
 addBox(-2, 0, -2, 2, 0.5, 2, 0xffd166);   // step
 addBox(-2, 0.5, -5, 2, 1.0, 2, 0xffd166);
+// Hazard pylons and glowing warning beacons around the test arena.
+for(let i=0;i<8;i++){ const a=i*Math.PI/4, x=Math.cos(a)*10.5, z=-6+Math.sin(a)*10.5; const base=new THREE.Mesh(new THREE.CylinderGeometry(.28,.38,.55,8),arenaAccent); base.position.set(x,.275,z); base.castShadow=true; scene.add(base); const beacon=new THREE.Mesh(new THREE.CylinderGeometry(.07,.07,.85,8),trimMat); beacon.position.set(x,.93,z); scene.add(beacon); }
 
 // ---------- Hands ----------
 const hands = [0, 1].map(i => {
@@ -168,15 +199,20 @@ const hands = [0, 1].map(i => {
 });
 
 // ---------- Player model (simple placeholder) ----------
-const skin = new THREE.MeshStandardMaterial({ color: 0x6b4f3a });
-const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.16, 0.3, 4, 12), skin);
+const skin = new THREE.MeshStandardMaterial({ color: 0x86604b, roughness: .82 });
+const suitMat = new THREE.MeshStandardMaterial({ color: 0x252d3c, metalness: .35, roughness: .58 });
+const glowMat = new THREE.MeshStandardMaterial({ color: 0xa3132b, emissive: 0x680818, emissiveIntensity: 1.4, metalness: .3 });
+const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.145, 0.22, 5, 14), suitMat);
+const chestPlate = new THREE.Mesh(new THREE.BoxGeometry(.24,.18,.055), glowMat);
+torso.add(chestPlate); chestPlate.position.set(0,.035,-.125);
 const head = new THREE.Group();
-head.add(new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.24, 0.24), skin));
-const visor = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.06, 0.02), new THREE.MeshStandardMaterial({ color: 0x111111 }));
-visor.position.set(0, 0.02, -0.125);
-head.add(visor);
+const skull = new THREE.Mesh(new THREE.SphereGeometry(.115,20,16), skin); skull.scale.set(1,1.08,.95); head.add(skull);
+const jaw = new THREE.Mesh(new THREE.SphereGeometry(.075,16,12), skin); jaw.scale.set(1,.62,.8); jaw.position.set(0,-.07,-.015); head.add(jaw);
+const visor = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.055, 0.035), new THREE.MeshStandardMaterial({ color: 0x101722, metalness: .8, roughness: .2, emissive: 0x1a314a, emissiveIntensity: .55 }));
+visor.position.set(0, 0.015, -0.105); head.add(visor);
+for(const x of [-.052,.052]) { const eye=new THREE.Mesh(new THREE.SphereGeometry(.012,10,8),new THREE.MeshBasicMaterial({color:0xff334f})); eye.position.set(x,.015,-.128); head.add(eye); }
 head.traverse(o => o.layers.set(3)); // hidden from your own eyes; ready for mirrors/multiplayer later
-const armGeo = new THREE.CylinderGeometry(0.045, 0.035, 1, 10).rotateX(Math.PI / 2);
+const armGeo = new THREE.CapsuleGeometry(0.037, .45, 4, 10).rotateX(Math.PI / 2);
 const arms = [0, 1].map(() => new THREE.Mesh(armGeo, skin));
 scene.add(torso, head, ...arms);
 
@@ -194,7 +230,8 @@ function updateModel(dt) {
     diff = Math.atan2(Math.sin(diff), Math.cos(diff));
     bodyYaw += diff * Math.min(1, 6 * dt);
   }
-  torso.position.set(mHead.x, mHead.y - 0.45, mHead.z);
+  torso.position.set(mHead.x, mHead.y - (mode === 'JOYSTICK' ? 0.39 : 0.45), mHead.z);
+  torso.scale.set(1, mode === 'JOYSTICK' ? .82 : 1, 1);
   torso.rotation.y = bodyYaw;
   head.position.copy(mHead);
   camera.getWorldQuaternion(head.quaternion);
@@ -215,9 +252,9 @@ function updateModel(dt) {
 }
 
 // ---------- GORE: ragdoll dummy ----------
-const fleshMat = new THREE.MeshStandardMaterial({ color: 0xd9a58a });
-const clothMat = new THREE.MeshStandardMaterial({ color: 0x3a6ea5 });
-const bloodMat = new THREE.MeshBasicMaterial({ color: 0x8f0000 });
+const fleshMat = new THREE.MeshStandardMaterial({ color: 0xb97868, roughness: .9, bumpScale: .035 });
+const clothMat = new THREE.MeshStandardMaterial({ color: 0x293d59, roughness: .86, metalness: .08 });
+const bloodMat = new THREE.MeshStandardMaterial({ color: 0x570713, roughness: .48, metalness: .05 });
 const rimMat = new THREE.MeshBasicMaterial({ color: 0x7a0000, side: THREE.DoubleSide });
 const holeMat = new THREE.MeshBasicMaterial({ color: 0x100000, side: THREE.DoubleSide });
 const tendonMats = [
@@ -233,10 +270,10 @@ const tendonDir = new THREE.Vector3(), tendonSide = new THREE.Vector3();
 const tendonPoint = new THREE.Vector3();
 
 // blood droplets (points) + ground splats
-const NP = 700, pPos = new Float32Array(NP * 3).fill(-999), pVel = new Float32Array(NP * 3), pLife = new Float32Array(NP);
+const NP = 950, pPos = new Float32Array(NP * 3).fill(-999), pVel = new Float32Array(NP * 3), pLife = new Float32Array(NP);
 const pGeo = new THREE.BufferGeometry();
 pGeo.setAttribute('position', new THREE.BufferAttribute(pPos, 3));
-const drops = new THREE.Points(pGeo, new THREE.PointsMaterial({ color: 0xb00000, size: 0.04 }));
+const drops = new THREE.Points(pGeo, new THREE.PointsMaterial({ color: 0xb5122a, size: 0.052, sizeAttenuation: true }));
 drops.frustumCulled = false;
 scene.add(drops);
 let pi = 0;
@@ -256,13 +293,13 @@ function splat(x, z) {
   let m = splats[si];
   if (!m) { m = new THREE.Mesh(splatGeo, bloodMat); scene.add(m); splats[si] = m; }
   m.position.set(x, 0.005 + (si % 9) * 0.0006, z);
-  const s = 0.04 + Math.random() * 0.12;
+  const s = 0.06 + Math.random() * 0.19;
   m.scale.set(s, 1, s);
   si = (si + 1) % 220;
 }
 
 // verlet points + distance constraints
-const P = [], C = [], bones = [], bleeders = [], holes = [], dollObjs = [], pointMesh = [];
+const P = [], C = [], bones = [], bleeders = [], holes = [], dollObjs = [], pointMesh = [], jointMeshes = [];
 let headMesh;
 let dollSpawnGrace = 0; // brief upright settling period after spawning
 const vA = new THREE.Vector3(), vB = new THREE.Vector3(), hv = new THREE.Vector3(), vC = new THREE.Vector3();
@@ -271,11 +308,11 @@ function spawnDoll() {
   dollObjs.forEach(o => scene.remove(o));
   for (const strand of tendons) strand.material.dispose();
   tendons.length = 0;
-  dollObjs.length = P.length = C.length = bones.length = bleeders.length = holes.length = pointMesh.length = 0;
+  dollObjs.length = P.length = C.length = bones.length = bleeders.length = holes.length = pointMesh.length = jointMeshes.length = 0;
   dollSpawnGrace = 1.25; // keep the freshly spawned dummy upright while it settles
   // x, y, z, mass, radius
-  const pts = [[0,1.75,0,2,.11],[0,1.55,0,4,.08],[0,1.0,0,8,.1],[-.3,1.45,0,1,.05],[-.55,1.3,0,1,.05],
-               [.3,1.45,0,1,.05],[.55,1.3,0,1,.05],[-.12,.55,0,1.5,.07],[-.12,.05,0,1,.06],[.12,.55,0,1.5,.07],[.12,.05,0,1,.06]];
+  const pts = [[0,1.78,0,2,.115],[0,1.48,0,4,.09],[0,1.0,0,8,.115],[-.31,1.43,0,1,.065],[-.59,1.19,0,1,.055],
+               [.31,1.43,0,1,.065],[.59,1.19,0,1,.055],[-.14,.55,0,1.5,.075],[-.14,.06,0,1,.065],[.14,.55,0,1.5,.075],[.14,.06,0,1,.065]];
   const f = new THREE.Vector3();
   if (renderer.xr.isPresenting) camera.getWorldDirection(f);
   else f.set(-Math.sin(rig.rotation.y), 0, -Math.cos(rig.rotation.y));
@@ -293,15 +330,25 @@ function spawnDoll() {
   defs.forEach(([a, b, r, mat, br]) => {
     const len = P[a].p.distanceTo(P[b].p);
     const c = { a, b, len, br, broken: false };
-    const mesh = new THREE.Mesh(new THREE.CapsuleGeometry(r, Math.max(0.01, len - 2 * r), 4, 8).rotateX(Math.PI / 2), mat);
+    const mesh = new THREE.Mesh(new THREE.CapsuleGeometry(r, Math.max(0.01, len - 2 * r), 6, 12).rotateX(Math.PI / 2), mat);
+    mesh.castShadow = true; mesh.receiveShadow = true;
     scene.add(mesh); dollObjs.push(mesh);
     C.push(c); bones.push({ c, mesh, r });
     pointMesh[b] = mesh;
     if (!pointMesh[a]) pointMesh[a] = mesh;
   });
-  headMesh = new THREE.Mesh(new THREE.SphereGeometry(0.11, 14, 10), fleshMat);
+  headMesh = new THREE.Group();
+  const skullMesh = new THREE.Mesh(new THREE.SphereGeometry(.115,20,16), fleshMat); skullMesh.scale.set(1,1.12,.95); skullMesh.castShadow=true; headMesh.add(skullMesh);
+  const jawMesh = new THREE.Mesh(new THREE.SphereGeometry(.075,16,12), fleshMat); jawMesh.scale.set(1,.62,.82); jawMesh.position.set(0,-.075,-.008); headMesh.add(jawMesh);
+  const faceMat = new THREE.MeshStandardMaterial({ color: 0x20151a, roughness: .9 });
+  const eyeMat = new THREE.MeshBasicMaterial({ color: 0xff263f });
+  for(const x of [-.05,.05]) { const socket=new THREE.Mesh(new THREE.SphereGeometry(.019,12,8),faceMat); socket.position.set(x,.018,-.099); headMesh.add(socket); const eye=new THREE.Mesh(new THREE.SphereGeometry(.009,10,8),eyeMat); eye.position.set(x,.018,-.116); headMesh.add(eye); }
+  const mouth=new THREE.Mesh(new THREE.BoxGeometry(.075,.012,.012),faceMat); mouth.position.set(0,-.055,-.091); headMesh.add(mouth);
   scene.add(headMesh); dollObjs.push(headMesh);
   pointMesh[0] = headMesh;
+  // Rounded joint caps prevent the mannequin from looking like disconnected sticks.
+  const jointMat = fleshMat;
+  for(let i=1;i<P.length;i++) { const joint=new THREE.Mesh(new THREE.SphereGeometry(P[i].r*1.12,14,10), (i===2 || i===3 || i===5 || i===7 || i===9)?clothMat:jointMat); joint.castShadow=true; scene.add(joint); dollObjs.push(joint); pointMesh[i]=pointMesh[i]||joint; joint.userData.pointIndex=i; jointMeshes.push(joint); }
   buildSkip();
 }
 
@@ -453,7 +500,7 @@ function rip(idx) {
   bone.tip = new THREE.Mesh(new THREE.SphereGeometry(bone.r * 1.1, 10, 8), capMat);
   scene.add(bone.stump, bone.tip); dollObjs.push(bone.stump, bone.tip);
   vA.subVectors(P[best.b].p, P[best.a].p).normalize();
-  spray(P[best.a].p, vA, 80, 3.5);
+  spray(P[best.a].p, vA, 135, 4.1);
   spray(P[best.b].p, vA.clone().negate(), 45, 2.6);
   bleeders.push({ i: best.a, t: 8 }, { i: best.b, t: 8 });
 }
@@ -492,7 +539,7 @@ function updateGore(dt) {
         const q = P[bi];
         vC.copy(hv).normalize();
         q.o.addScaledVector(hv, -dt * 0.7 / Math.sqrt(q.m));
-        spray(q.p, vC, 35, 3);
+        spray(q.p, vC, 58, 3.4);
         punchSfx();
         vB.subVectors(vA, q.p).normalize();
         addHole(pointMesh[bi], vB.clone().multiplyScalar(q.r).add(q.p), vB);
@@ -608,18 +655,19 @@ function updateGore(dt) {
     }
   }
   headMesh.position.copy(P[0].p);
+  for(const joint of jointMeshes) { const q=P[joint.userData.pointIndex]; if(q) joint.position.copy(q.p); }
 }
 spawnDoll();
 
 // ---------- HUD (head-locked label) ----------
 const hudCanvas = document.createElement('canvas');
-hudCanvas.width = 512; hudCanvas.height = 96;
+hudCanvas.width = 512; hudCanvas.height = 64;
 const hudTex = new THREE.CanvasTexture(hudCanvas);
 const hud = new THREE.Mesh(
-  new THREE.PlaneGeometry(0.4, 0.075),
+  new THREE.PlaneGeometry(0.34, 0.042),
   new THREE.MeshBasicMaterial({ map: hudTex, transparent: true, depthTest: false })
 );
-hud.position.set(0, -0.28, -0.8);
+hud.position.set(0, -0.19, -0.78);
 hud.renderOrder = 999;
 camera.add(hud);
 
@@ -628,12 +676,12 @@ function drawHud() {
   const c = hudCanvas.getContext('2d');
   c.clearRect(0, 0, 512, 96);
   c.fillStyle = 'rgba(0,0,0,0.55)';
-  c.fillRect(0, 0, 512, 96);
+  c.fillRect(0, 0, 512, 64);
   c.fillStyle = '#fff';
-  c.font = 'bold 44px sans-serif';
+  c.font = 'bold 34px sans-serif';
   c.textAlign = 'center';
   c.textBaseline = 'middle';
-  c.fillText('Mode: ' + mode + '  (A/X)', 256, 48);
+  c.fillText(mode + '  •  A/X', 256, 32);
   hudTex.needsUpdate = true;
 }
 drawHud();
