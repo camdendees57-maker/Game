@@ -299,6 +299,52 @@ function buildSkip() {
   }));
 }
 
+// Closest points between two line segments, used for capsule-vs-capsule self-collision.
+const capA = new THREE.Vector3(), capB = new THREE.Vector3();
+const capU = new THREE.Vector3(), capV = new THREE.Vector3();
+const capW = new THREE.Vector3(), capN = new THREE.Vector3();
+function solveCapsuleCollision(c1, r1, c2, r2) {
+  // Connected bones share a joint and must not push that joint apart.
+  if (c1.a === c2.a || c1.a === c2.b || c1.b === c2.a || c1.b === c2.b) return;
+
+  const a0 = P[c1.a], a1 = P[c1.b], b0 = P[c2.a], b1 = P[c2.b];
+  capU.subVectors(a1.p, a0.p);
+  capV.subVectors(b1.p, b0.p);
+  capW.subVectors(a0.p, b0.p);
+
+  const aa = capU.dot(capU), bb = capU.dot(capV), cc = capV.dot(capV);
+  const dd = capU.dot(capW), ee = capV.dot(capW);
+  const denom = aa * cc - bb * bb;
+  let s = denom > 1e-9 ? THREE.MathUtils.clamp((bb * ee - cc * dd) / denom, 0, 1) : 0;
+  let t = cc > 1e-9 ? THREE.MathUtils.clamp((bb * s + ee) / cc, 0, 1) : 0;
+  s = aa > 1e-9 ? THREE.MathUtils.clamp((bb * t - dd) / aa, 0, 1) : 0;
+
+  capA.copy(a0.p).addScaledVector(capU, s);
+  capB.copy(b0.p).addScaledVector(capV, t);
+  capN.subVectors(capA, capB);
+  const distSq = capN.lengthSq(), minDist = r1 + r2;
+  if (distSq >= minDist * minDist) return;
+
+  const dist = Math.sqrt(distSq);
+  if (dist > 1e-6) capN.multiplyScalar(1 / dist);
+  else {
+    capN.crossVectors(capU, capV);
+    if (capN.lengthSq() < 1e-8) capN.set(0, 1, 0);
+    else capN.normalize();
+  }
+
+  const wa0 = (1 - s) / a0.m, wa1 = s / a1.m;
+  const wb0 = (1 - t) / b0.m, wb1 = t / b1.m;
+  const denomW = (1 - s) * wa0 + s * wa1 + (1 - t) * wb0 + t * wb1;
+  if (denomW <= 1e-9) return;
+
+  const correction = (minDist - dist) / denomW;
+  a0.p.addScaledVector(capN, correction * wa0 * (1 - s));
+  a1.p.addScaledVector(capN, correction * wa1 * s);
+  b0.p.addScaledVector(capN, -correction * wb0 * (1 - t));
+  b1.p.addScaledVector(capN, -correction * wb1 * t);
+}
+
 function addHole(mesh, wp, n) {
   const g = new THREE.Group();
   g.add(new THREE.Mesh(new THREE.CircleGeometry(0.06, 12), rimMat));
@@ -377,14 +423,16 @@ function updateGore(dt) {
   }
 
   // physics
-  const hs = dt / 2, g = -9.8 * hs * hs;
-  for (let sub = 0; sub < 2; sub++) {
+  // Four smaller Verlet steps reduce joint stretching and tunnelling.
+  const substeps = 4;
+  const hs = dt / substeps, g = -9.8 * hs * hs;
+  for (let sub = 0; sub < substeps; sub++) {
     for (const q of P) {
       const vx = (q.p.x - q.o.x) * 0.992, vy = (q.p.y - q.o.y) * 0.992, vz = (q.p.z - q.o.z) * 0.992;
       q.o.copy(q.p);
       q.p.x += vx; q.p.y += vy + g; q.p.z += vz;
     }
-    for (let it = 0; it < 5; it++) {
+    for (let it = 0; it < 8; it++) {
       for (const c of C) {                       // joints
         if (c.broken) continue;
         const a = P[c.a], b = P[c.b];
@@ -412,6 +460,16 @@ function updateGore(dt) {
           q.p.addScaledVector(vC, lam * wq);
           a.p.addScaledVector(vC, -lam * (1 - t) * wa);
           b.p.addScaledVector(vC, -lam * t * wb);
+        }
+      }
+      // Full limb-vs-limb collision: capsules cannot pass through each other.
+      for (let i = 0; i < C.length; i++) {
+        const c1 = C[i];
+        if (c1.broken) continue;
+        for (let j = i + 1; j < C.length; j++) {
+          const c2 = C[j];
+          if (c2.broken) continue;
+          solveCapsuleCollision(c1, bones[i].r, c2, bones[j].r);
         }
       }
       for (const q of P) if (collide(q.p, q.r, wPush)) {   // ground + pillars + platforms
