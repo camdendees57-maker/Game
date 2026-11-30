@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gorilla Locomotion Test</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #111; overflow: hidden; font-family: system-ui, sans-serif; color: #fff; }
+  #info { position: fixed; top: 12px; left: 12px; right: 12px; font-size: 14px; line-height: 1.5; pointer-events: none; text-shadow: 0 1px 3px #000; }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="info">
+  <b>Gorilla Locomotion Test</b><br>
+  Open in the Quest Browser, tap <b>Enter VR</b>.<br>
+  <b>GORILLA mode:</b> touch the ground/walls with your hands and push away. Let go while swinging to launch.<br>
+  <b>JOYSTICK mode:</b> left stick = walk, B/Y = jump.<br>
+  <b>A/X</b> = switch mode &nbsp;|&nbsp; <b>Right stick</b> = snap turn
+</div>
+
+<script type="module">
+import * as THREE from 'three';
+import { VRButton } from 'three/addons/webxr/VRButton.js';
+
+// ---------- Tuning (tweak these) ----------
+const CFG = {
+  handRadius: 0.07,     // hand collider size
+  headRadius: 0.18,     // head/body collider size
+  gravity: 9.8,
+  jumpMultiplier: 1.25, // how much release velocity is boosted
+  maxJumpSpeed: 7.0,    // hard cap on launch speed
+  minLaunchSpeed: 0.8,  // swing must be faster than this to launch
+  historySize: 6,       // frames averaged for release velocity
+  airDrag: 0.1,
+  walkSpeed: 3.0,
+  stickJump: 4.2,
+  snapAngle: Math.PI / 6
+};
+
+// ---------- Scene ----------
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x87b8e8);
+scene.fog = new THREE.Fog(0x87b8e8, 25, 110);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x445566, 1.1));
+const sun = new THREE.DirectionalLight(0xffffff, 1.2);
+sun.position.set(5, 10, 3);
+scene.add(sun);
+
+const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.05, 250);
+const rig = new THREE.Group();          // "player" origin = floor under the play space
+rig.add(camera);
+rig.position.set(0, 0, 3);
+scene.add(rig);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(devicePixelRatio);
+renderer.setSize(innerWidth, innerHeight);
+renderer.xr.enabled = true;
+document.body.appendChild(renderer.domElement);
+document.body.appendChild(VRButton.createButton(renderer));
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+// ---------- World ----------
+const ground = new THREE.Mesh(
+  new THREE.PlaneGeometry(400, 400),
+  new THREE.MeshStandardMaterial({ color: 0x4d8a4d })
+);
+ground.rotation.x = -Math.PI / 2;
+scene.add(ground);
+scene.add(new THREE.GridHelper(400, 200, 0x2f5f2f, 0x3f773f));
+
+const boxes = []; // AABB colliders
+function addBox(x, y, z, w, h, d, color) {
+  const m = new THREE.Mesh(
+    new THREE.BoxGeometry(w, h, d),
+    new THREE.MeshStandardMaterial({ color })
+  );
+  m.position.set(x, y + h / 2, z);
+  scene.add(m);
+  boxes.push(new THREE.Box3().setFromObject(m));
+}
+
+// pillars in a ring, platforms, and a long wall
+for (let i = 0; i < 16; i++) {
+  const a = (i / 16) * Math.PI * 2, r = 7 + (i % 4) * 3;
+  addBox(Math.cos(a) * r, 0, Math.sin(a) * r - 6, 0.7, 3 + (i % 3) * 1.5, 0.7, 0xb08968 + i * 600);
+}
+addBox(-6, 2.0, -10, 4, 0.5, 4, 0x8d99ae);
+addBox(6, 3.5, -14, 4, 0.5, 4, 0x8d99ae);
+addBox(0, 5.0, -20, 5, 0.5, 5, 0xef476f);
+addBox(0, 0, -30, 40, 8, 1, 0x6c757d);
+addBox(-2, 0, -2, 2, 0.5, 2, 0xffd166);   // step
+addBox(-2, 0.5, -5, 2, 1.0, 2, 0xffd166);
+
+// ---------- Hands ----------
+const hands = [0, 1].map(i => {
+  const grip = renderer.xr.getControllerGrip(i);
+  const mesh = new THREE.Mesh(
+    new THREE.SphereGeometry(CFG.handRadius, 16, 12),
+    new THREE.MeshStandardMaterial({ color: 0xffffff })
+  );
+  grip.add(mesh);
+  rig.add(grip);
+  return { grip, mesh, prev: new THREE.Vector3(), valid: false, touching: false, push: new THREE.Vector3() };
+});
+
+// ---------- HUD (head-locked label) ----------
+const hudCanvas = document.createElement('canvas');
+hudCanvas.width = 512; hudCanvas.height = 96;
+const hudTex = new THREE.CanvasTexture(hudCanvas);
+const hud = new THREE.Mesh(
+  new THREE.PlaneGeometry(0.4, 0.075),
+  new THREE.MeshBasicMaterial({ map: hudTex, transparent: true, depthTest: false })
+);
+hud.position.set(0, -0.28, -0.8);
+hud.renderOrder = 999;
+camera.add(hud);
+
+let mode = 'GORILLA';
+function drawHud() {
+  const c = hudCanvas.getContext('2d');
+  c.clearRect(0, 0, 512, 96);
+  c.fillStyle = 'rgba(0,0,0,0.55)';
+  c.fillRect(0, 0, 512, 96);
+  c.fillStyle = '#fff';
+  c.font = 'bold 44px sans-serif';
+  c.textAlign = 'center';
+  c.textBaseline = 'middle';
+  c.fillText('Mode: ' + mode + '  (A/X)', 256, 48);
+  hudTex.needsUpdate = true;
+}
+drawHud();
+
+// ---------- Physics helpers ----------
+const velocity = new THREE.Vector3();
+const history = [];
+const tmpA = new THREE.Vector3(), tmpB = new THREE.Vector3(), cp = new THREE.Vector3();
+
+// Sphere (center p, radius r) vs ground + boxes. Fills `out` with the push-out vector.
+function collide(p, r, out) {
+  out.set(0, 0, 0);
+  let hit = false;
+  if (p.y < r) { out.y += r - p.y; hit = true; }
+  for (const b of boxes) {
+    cp.copy(p).clamp(b.min, b.max);
+    const d = tmpA.subVectors(p, cp);
+    const len = d.length();
+    if (len < r) {
+      if (len > 1e-6) out.addScaledVector(d, (r - len) / len);
+      else out.y += b.max.y - p.y + r;  // center is inside the box: pop up
+      hit = true;
+    }
+  }
+  return hit;
+}
+
+function worldOf(local, target) {
+  return target.copy(local).applyMatrix4(rig.matrixWorld);
+}
+
+function snapTurn(angle) {
+  const before = camera.getWorldPosition(new THREE.Vector3());
+  rig.rotation.y += angle;
+  rig.updateMatrixWorld(true);
+  const after = camera.getWorldPosition(new THREE.Vector3());
+  rig.position.add(before.sub(after)); // keep the head in place while turning
+}
+
+// ---------- Input ----------
+const btnState = {};
+let snapLock = false;
+
+function readInput(dt) {
+  const session = renderer.xr.getSession();
+  if (!session) return { moveX: 0, moveY: 0 };
+  let moveX = 0, moveY = 0;
+  for (const src of session.inputSources) {
+    const gp = src.gamepad;
+    if (!gp) continue;
+    const ax = gp.axes.length >= 4 ? [gp.axes[2], gp.axes[3]] : [gp.axes[0] || 0, gp.axes[1] || 0];
+    const hand = src.handedness;
+
+    // A/X (button 4) toggles mode, B/Y (button 5) jumps in joystick mode
+    const a = !!(gp.buttons[4] && gp.buttons[4].pressed);
+    if (a && !btnState[hand + 'a']) {
+      mode = mode === 'GORILLA' ? 'JOYSTICK' : 'GORILLA';
+      velocity.set(0, 0, 0);
+      history.length = 0;
+      drawHud();
+    }
+    btnState[hand + 'a'] = a;
+    btnState[hand + 'b'] = !!(gp.buttons[5] && gp.buttons[5].pressed);
+
+    if (hand === 'left') {
+      moveX = Math.abs(ax[0]) > 0.15 ? ax[0] : 0;
+      moveY = Math.abs(ax[1]) > 0.15 ? ax[1] : 0;
+    } else if (hand === 'right') {
+      if (Math.abs(ax[0]) > 0.7 && !snapLock) {
+        snapTurn(-Math.sign(ax[0]) * CFG.snapAngle);
+        snapLock = true;
+      } else if (Math.abs(ax[0]) < 0.3) snapLock = false;
+    }
+  }
+  return { moveX, moveY };
+}
+
+// ---------- Main loop ----------
+const clock = new THREE.Clock();
+const headW = new THREE.Vector3(), push = new THREE.Vector3(), moveSum = new THREE.Vector3();
+const fwd = new THREE.Vector3(), right = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0);
+
+renderer.xr.addEventListener('sessionstart', () => {
+  hands.forEach(h => (h.valid = false));
+  velocity.set(0, 0, 0);
+  history.length = 0;
+});
+
+function step(dt) {
+  rig.updateMatrixWorld(true);
+  const input = readInput(dt);
+  const gorilla = mode === 'GORILLA';
+  let anyTouch = false;
+
+  // ----- hands (gorilla mode only) -----
+  if (gorilla) {
+    moveSum.set(0, 0, 0);
+    let count = 0;
+
+    for (const h of hands) {
+      if (!h.grip.visible) { h.valid = false; h.touching = false; continue; }
+      const local = h.grip.position;
+      if (!h.valid) { h.prev.copy(local); h.valid = true; }
+      worldOf(local, tmpB);
+      h.touching = collide(tmpB, CFG.handRadius, h.push);
+      if (h.touching) {
+        // hand stays put in the world, so the player moves opposite to the hand's motion
+        const d = tmpB.copy(local).sub(h.prev).applyQuaternion(rig.quaternion);
+        moveSum.sub(d);
+        count++;
+      }
+    }
+
+    if (count > 0) {
+      anyTouch = true;
+      moveSum.multiplyScalar(1 / count);
+      rig.position.add(moveSum);
+      history.push(moveSum.clone().multiplyScalar(1 / dt));
+      if (history.length > CFG.historySize) history.shift();
+      velocity.set(0, 0, 0);
+
+      // resolve any leftover penetration so hands never sink into geometry
+      rig.updateMatrixWorld(true);
+      push.set(0, 0, 0);
+      let pc = 0;
+      for (const h of hands) {
+        if (!h.touching) continue;
+        worldOf(h.grip.position, tmpB);
+        if (collide(tmpB, CFG.handRadius, h.push)) { push.add(h.push); pc++; }
+      }
+      if (pc) rig.position.addScaledVector(push, 1 / pc);
+    }
+
+    // release -> launch with averaged hand-driven velocity
+    if (!anyTouch && history.length) {
+      const avg = new THREE.Vector3();
+      history.forEach(v => avg.add(v));
+      avg.multiplyScalar(1 / history.length);
+      if (avg.length() > CFG.minLaunchSpeed) {
+        avg.multiplyScalar(CFG.jumpMultiplier);
+        if (avg.length() > CFG.maxJumpSpeed) avg.setLength(CFG.maxJumpSpeed);
+        velocity.copy(avg);
+      }
+      history.length = 0;
+    }
+
+    for (const h of hands) if (h.valid) h.prev.copy(h.grip.position);
+  } else {
+    for (const h of hands) { h.touching = false; if (h.grip.visible) h.prev.copy(h.grip.position); }
+  }
+
+  // ----- joystick walking -----
+  if (!gorilla && (input.moveX || input.moveY)) {
+    camera.getWorldDirection(fwd);
+    fwd.y = 0; fwd.normalize();
+    right.crossVectors(fwd, UP);
+    rig.position.addScaledVector(fwd, -input.moveY * CFG.walkSpeed * dt);
+    rig.position.addScaledVector(right, input.moveX * CFG.walkSpeed * dt);
+  }
+
+  // ----- gravity / air movement -----
+  let grounded = false;
+  if (!anyTouch) {
+    velocity.y -= CFG.gravity * dt;
+    velocity.multiplyScalar(1 - CFG.airDrag * dt);
+    rig.position.addScaledVector(velocity, dt);
+  }
+
+  // ----- body collisions (head always; "feet" only in joystick mode) -----
+  rig.updateMatrixWorld(true);
+  const bodyPoints = [[camera.position, CFG.headRadius]];
+  if (!gorilla) bodyPoints.push([new THREE.Vector3(camera.position.x, 0, camera.position.z), 0.12]);
+  for (const [lp, r] of bodyPoints) {
+    worldOf(lp, headW);
+    if (collide(headW, r, push)) {
+      rig.position.add(push);
+      const n = tmpA.copy(push).normalize();
+      const into = velocity.dot(n);
+      if (into < 0) velocity.addScaledVector(n, -into);
+      if (push.y > 0 && n.y > 0.5) grounded = true;
+      rig.updateMatrixWorld(true);
+    }
+  }
+
+  // jump in joystick mode
+  if (!gorilla && grounded && btnState['rightb'] || (!gorilla && grounded && btnState['leftb'])) {
+    velocity.y = CFG.stickJump;
+  }
+
+  // hand color feedback
+  hands.forEach(h => h.mesh.material.color.set(h.touching ? 0x4cd137 : 0xffffff));
+}
+
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(clock.getDelta(), 0.05); // clamp so a hitch can't launch you
+  if (renderer.xr.isPresenting && dt > 0) step(dt);
+  renderer.render(scene, camera);
+});
+</script>
+</body>
+</html>
