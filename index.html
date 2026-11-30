@@ -107,12 +107,59 @@ const hands = [0, 1].map(i => {
   const grip = renderer.xr.getControllerGrip(i);
   const mesh = new THREE.Mesh(
     new THREE.SphereGeometry(CFG.handRadius, 16, 12),
-    new THREE.MeshStandardMaterial({ color: 0xffffff })
+    new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xffffff, emissiveIntensity: 0.45 })
   );
   grip.add(mesh);
   rig.add(grip);
   return { grip, mesh, prev: new THREE.Vector3(), valid: false, touching: false, push: new THREE.Vector3() };
 });
+
+// ---------- Player model (simple placeholder) ----------
+const skin = new THREE.MeshStandardMaterial({ color: 0x6b4f3a });
+const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.16, 0.3, 4, 12), skin);
+const head = new THREE.Group();
+head.add(new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.24, 0.24), skin));
+const visor = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.06, 0.02), new THREE.MeshStandardMaterial({ color: 0x111111 }));
+visor.position.set(0, 0.02, -0.125);
+head.add(visor);
+head.traverse(o => o.layers.set(3)); // hidden from your own eyes; ready for mirrors/multiplayer later
+const armGeo = new THREE.CylinderGeometry(0.045, 0.035, 1, 10).rotateX(Math.PI / 2);
+const arms = [0, 1].map(() => new THREE.Mesh(armGeo, skin));
+scene.add(torso, head, ...arms);
+
+let bodyYaw = 0;
+const mHead = new THREE.Vector3(), mHand = new THREE.Vector3(), mSh = new THREE.Vector3(),
+      mDir = new THREE.Vector3(), mRight = new THREE.Vector3();
+
+function updateModel(dt) {
+  rig.updateMatrixWorld(true);
+  camera.updateWorldMatrix(true, false);
+  camera.getWorldPosition(mHead);
+  camera.getWorldDirection(mDir);
+  if (Math.hypot(mDir.x, mDir.z) > 0.3) {            // body turns toward where you look
+    let diff = Math.atan2(-mDir.x, -mDir.z) - bodyYaw;
+    diff = Math.atan2(Math.sin(diff), Math.cos(diff));
+    bodyYaw += diff * Math.min(1, 6 * dt);
+  }
+  torso.position.set(mHead.x, mHead.y - 0.45, mHead.z);
+  torso.rotation.y = bodyYaw;
+  head.position.copy(mHead);
+  camera.getWorldQuaternion(head.quaternion);
+  mRight.set(Math.cos(bodyYaw), 0, -Math.sin(bodyYaw));
+
+  hands.forEach((h, i) => {
+    const arm = arms[i];
+    arm.visible = h.grip.visible;
+    if (!arm.visible) return;
+    h.grip.getWorldPosition(mHand);
+    const side = Math.sign(mHand.clone().sub(mHead).dot(mRight)) || 1; // shoulder on the hand's side
+    mSh.copy(mHead).addScaledVector(mRight, 0.2 * side);
+    mSh.y -= 0.22;
+    arm.position.lerpVectors(mSh, mHand, 0.5);
+    arm.scale.set(1, 1, mSh.distanceTo(mHand));
+    arm.lookAt(mHand);
+  });
+}
 
 // ---------- HUD (head-locked label) ----------
 const hudCanvas = document.createElement('canvas');
@@ -285,7 +332,12 @@ function step(dt) {
 
     for (const h of hands) if (h.valid) h.prev.copy(h.grip.position);
   } else {
-    for (const h of hands) { h.touching = false; if (h.grip.visible) h.prev.copy(h.grip.position); }
+    for (const h of hands) {
+      h.touching = false;
+      if (!h.grip.visible) continue;
+      h.prev.copy(h.grip.position);
+      h.touching = collide(worldOf(h.grip.position, tmpB), CFG.handRadius, h.push); // color only, no pushing
+    }
   }
 
   // ----- joystick walking -----
@@ -327,12 +379,19 @@ function step(dt) {
   }
 
   // hand color feedback
-  hands.forEach(h => h.mesh.material.color.set(h.touching ? 0x4cd137 : 0xffffff));
+  hands.forEach(h => {
+    const c = h.touching ? 0x2ee63d : 0xffffff;   // green while touching something
+    h.mesh.material.color.set(c);
+    h.mesh.material.emissive.set(c);
+  });
 }
 
 renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.05); // clamp so a hitch can't launch you
-  if (renderer.xr.isPresenting && dt > 0) step(dt);
+  if (renderer.xr.isPresenting) {
+    if (dt > 0) step(dt);
+    updateModel(dt || 0.016);
+  }
   renderer.render(scene, camera);
 });
 </script>
