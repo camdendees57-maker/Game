@@ -22,7 +22,9 @@
   <b>GORILLA mode:</b> touch the ground/walls with your hands and push away. Let go while swinging to launch.<br>
   <b>JOYSTICK mode:</b> left stick = walk, B/Y = jump.<br>
   <b>A/X</b> = switch mode &nbsp;|&nbsp; <b>Right stick</b> = snap turn<br>
-  <b>Punch</b> the dummy fast = bloody hole &nbsp;|&nbsp; <b>Hold grip</b> near a limb and <b>yank hard</b> = rip it off &nbsp;|&nbsp; <b>Click a stick</b> = new dummy
+  <b>Punch</b> the dummy fast = bloody hole &nbsp;|&nbsp; <b>Hold grip</b> near a limb and <b>yank hard</b> = rip it off (watch the <b>cheese pull</b>) &nbsp;|&nbsp; <b>Click a stick</b> = new dummy<br>
+  <b>Rip the head off</b> = the spine whips out &nbsp;|&nbsp; <b>Grip</b> the floating <b>sword / gun / green heal orb</b> to grab it<br>
+  <b>Sword:</b> swing fast to slice limbs off &nbsp;|&nbsp; <b>Gun:</b> trigger to shoot holes &nbsp;|&nbsp; <b>Heal orb:</b> touch the body to put it back together
 </div>
 
 <div id="warn" style="position:fixed;inset:0;z-index:10;background:#120000;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px;gap:16px">
@@ -32,7 +34,7 @@
     <b>Young people and sensitive people should not play.</b> You must be 18 or older.
   </div>
   <div style="display:flex;gap:12px;flex-wrap:wrap;justify-content:center">
-    <button id="agree" style="font-size:18px;padding:14px 22px;background:#b00000;color:#fff;border:0;border-radius:8px">I'm 18+ and I understand &mdash; Continue</button>
+    <button id="agree" style="font-size:18px;padding:14px 22px;background:#b0000;color:#fff;border:0;border-radius:8px">I'm 18+ and I understand &mdash; Continue</button>
     <button id="leave" style="font-size:18px;padding:14px 22px;background:#333;color:#fff;border:0;border-radius:8px">Leave</button>
   </div>
 </div>
@@ -41,7 +43,7 @@
 import * as THREE from 'three';
 import { VRButton } from 'three/addons/webxr/VRButton.js';
 
-// ---------- Tuning (tweak these) ----------
+// ---- Tuning (tweak these) ----
 const CFG = {
   handRadius: 0.07,     // hand collider size
   headRadius: 0.18,     // head/body collider size
@@ -56,7 +58,7 @@ const CFG = {
   snapAngle: Math.PI / 6
 };
 
-// ---------- Audio (synthesized, no files needed) ----------
+// ---- Audio (synthesized, no files needed) ----
 let actx = null, nbuf = null;
 function initAudio() {
   if (actx) return;
@@ -86,12 +88,12 @@ const footstep = v => { noise(0.15, 1800, 700, 0.7, 0.25 * v); thump(75, 42, 0.1
 const ripSfx = () => { noise(0.5, 300, 1500, 2, 0.5); noise(0.35, 2200, 600, 4, 0.35); thump(150, 45, 0.4, 0.45); };
 const punchSfx = () => { thump(120, 45, 0.18, 0.5); noise(0.12, 800, 300, 1, 0.3); };
 
-// ---------- Scene ----------
+// ---- Scene ----
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x87b8e8);
 scene.fog = new THREE.Fog(0x87b8e8, 25, 110);
-scene.add(new THREE.HemisphereLight(0xffffff, 0x445566, 1.1));
-const sun = new THREE.DirectionalLight(0xffffff, 1.2);
+scene.add(new THREE.HemisphereLight(0xffff, 0x445566, 1.1));
+const sun = new THREE.DirectionalLight(0xffff, 1.2);
 sun.position.set(5, 10, 3);
 scene.add(sun);
 
@@ -118,7 +120,7 @@ addEventListener('resize', () => {
   renderer.setSize(innerWidth, innerHeight);
 });
 
-// ---------- World ----------
+// ---- World ----
 const ground = new THREE.Mesh(
   new THREE.PlaneGeometry(400, 400),
   new THREE.MeshStandardMaterial({ color: 0x4d8a4d })
@@ -150,29 +152,30 @@ addBox(0, 0, -30, 40, 8, 1, 0x6c757d);
 addBox(-2, 0, -2, 2, 0.5, 2, 0xffd166);   // step
 addBox(-2, 0.5, -5, 2, 1.0, 2, 0xffd166);
 
-// ---------- Hands ----------
+// ---- Hands ----
 const hands = [0, 1].map(i => {
   const grip = renderer.xr.getControllerGrip(i);
   const mesh = new THREE.Mesh(
     new THREE.SphereGeometry(CFG.handRadius, 16, 12),
-    new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xffffff, emissiveIntensity: 0.45 })
+    new THREE.MeshStandardMaterial({ color: 0xffff, emissive: 0xffff, emissiveIntensity: 0.45 })
   );
   grip.add(mesh);
   rig.add(grip);
   const h = { grip, mesh, prev: new THREE.Vector3(), valid: false, touching: false, push: new THREE.Vector3(),
-              hand: null, gp: null, pl: new THREE.Vector3(), pv: false, held: -1, cd: 0, rs: false };
+              hand: null, gp: null, pl: new THREE.Vector3(), pv: false, held: -1, cd: 0, rs: false,
+              weapon: null, fireCd: 0 };
   const ctrl = renderer.xr.getController(i);
   ctrl.addEventListener('connected', e => { h.hand = e.data.handedness; h.gp = e.data.gamepad; });
   ctrl.addEventListener('disconnected', () => { h.hand = null; h.gp = null; });
   return h;
 });
 
-// ---------- Player model (simple placeholder) ----------
+// ---- Player model (simple placeholder) ----
 const skin = new THREE.MeshStandardMaterial({ color: 0x6b4f3a });
 const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.16, 0.3, 4, 12), skin);
 const head = new THREE.Group();
 head.add(new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.24, 0.24), skin));
-const visor = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.06, 0.02), new THREE.MeshStandardMaterial({ color: 0x111111 }));
+const visor = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.06, 0.02), new THREE.MeshStandardMaterial({ color: 0x1111 }));
 visor.position.set(0, 0.02, -0.125);
 head.add(visor);
 head.traverse(o => o.layers.set(3)); // hidden from your own eyes; ready for mirrors/multiplayer later
@@ -214,18 +217,26 @@ function updateModel(dt) {
   });
 }
 
-// ---------- GORE: ragdoll dummy ----------
+// ---- GORE: ragdoll dummy ----
 const fleshMat = new THREE.MeshStandardMaterial({ color: 0xd9a58a });
 const clothMat = new THREE.MeshStandardMaterial({ color: 0x3a6ea5 });
 const bloodMat = new THREE.MeshBasicMaterial({ color: 0x8f0000 });
 const rimMat = new THREE.MeshBasicMaterial({ color: 0x7a0000, side: THREE.DoubleSide });
-const holeMat = new THREE.MeshBasicMaterial({ color: 0x100000, side: THREE.DoubleSide });
+const holeMat = new THREE.MeshBasicMaterial({ color: 0x10000, side: THREE.DoubleSide });
+const boneMat = new THREE.MeshStandardMaterial({ color: 0xf0e6d2, roughness: 0.6 });
+const metalMat = new THREE.MeshStandardMaterial({ color: 0xcfd8dc, metalness: 0.9, roughness: 0.3 });
+const gunMat = new THREE.MeshStandardMaterial({ color: 0x24282b, metalness: 0.7, roughness: 0.5 });
+const healMat = new THREE.MeshStandardMaterial({ color: 0x19d36a, emissive: 0x0a8f3c, emissiveIntensity: 0.7 });
+const strandMat = new THREE.MeshStandardMaterial({ color: 0xc0303a, roughness: 0.35 });
+const gunSfx = () => { thump(220, 40, 0.12, 0.6); noise(0.08, 4000, 800, 1, 0.4, 'highpass'); };
+const healSfx = () => { thump(400, 950, 0.3, 0.3); noise(0.3, 1200, 4200, 1, 0.12, 'highpass'); };
+const sliceSfx = () => { noise(0.3, 5000, 900, 3, 0.4, 'highpass'); thump(180, 50, 0.3, 0.4); };
 
 // blood droplets (points) + ground splats
-const NP = 700, pPos = new Float32Array(NP * 3).fill(-999), pVel = new Float32Array(NP * 3), pLife = new Float32Array(NP);
+const NP = 1800, pPos = new Float32Array(NP * 3).fill(-999), pVel = new Float32Array(NP * 3), pLife = new Float32Array(NP);
 const pGeo = new THREE.BufferGeometry();
 pGeo.setAttribute('position', new THREE.BufferAttribute(pPos, 3));
-const drops = new THREE.Points(pGeo, new THREE.PointsMaterial({ color: 0xb00000, size: 0.04 }));
+const drops = new THREE.Points(pGeo, new THREE.PointsMaterial({ color: 0xb0000, size: 0.04 }));
 drops.frustumCulled = false;
 scene.add(drops);
 let pi = 0;
@@ -247,12 +258,13 @@ function splat(x, z) {
   m.position.set(x, 0.005 + (si % 9) * 0.0006, z);
   const s = 0.04 + Math.random() * 0.12;
   m.scale.set(s, 1, s);
-  si = (si + 1) % 220;
+  si = (si + 1) % 450;
 }
 
 // verlet points + distance constraints
 const P = [], C = [], bones = [], bleeders = [], holes = [], dollObjs = [], pointMesh = [];
-let headMesh;
+const strands = [], weapons = [], spine = { on: false, pts: [], meshes: [], anchor: 1, seg: 0.055 };
+let headMesh, dummyHP = 100;
 const vA = new THREE.Vector3(), vB = new THREE.Vector3(), hv = new THREE.Vector3(), vC = new THREE.Vector3();
 
 function spawnDoll() {
@@ -329,11 +341,184 @@ function rip(idx) {
   bone.tip = new THREE.Mesh(new THREE.SphereGeometry(bone.r * 1.1, 10, 8), capMat);
   scene.add(bone.stump, bone.tip); dollObjs.push(bone.stump, bone.tip);
   vA.subVectors(P[best.b].p, P[best.a].p).normalize();
-  spray(P[best.a].p, vA, 80, 3.5);
-  bleeders.push({ i: best.a, t: 8 }, { i: best.b, t: 8 });
+  spray(P[best.a].p, vA, 170, 4.4);                 // way more blood on the body side
+  spray(P[best.b].p, vA.clone().negate(), 130, 3.8); // and on the torn piece
+  for (let s = 0; s < 4; s++) splat(P[best.a].p.x + (Math.random() - 0.5), P[best.a].p.z + (Math.random() - 0.5));
+  makeStrands(best.a, best.b, 7);                   // stringy cheese-pull strands
+  bleeders.push({ i: best.a, t: 14 }, { i: best.b, t: 14 });
+  dummyHP = Math.max(0, dummyHP - 25);
+  if (best.a === 0 || best.b === 0) startSpine(1);  // head torn off -> spine whips out of the neck
 }
 
-// ---------- per-frame gore update ----------
+// ---- cheese-pull strands ----
+function makeStrands(ia, ib, n) {
+  for (let k = 0; k < n; k++) {
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 6).rotateX(Math.PI / 2), strandMat);
+    scene.add(m); dollObjs.push(m);
+    strands.push({ a: ia, b: ib, mesh: m,
+      r: 0.006 + Math.random() * 0.014, snap: 0.3 + Math.random() * 0.55,
+      ox: (Math.random() - 0.5) * 0.05, oy: (Math.random() - 0.5) * 0.05, oz: (Math.random() - 0.5) * 0.05,
+      sag: 0.03 + Math.random() * 0.06 });
+  }
+}
+function updateStrands() {
+  for (let k = strands.length - 1; k >= 0; k--) {
+    const s = strands[k], a = P[s.a].p, b = P[s.b].p, d = a.distanceTo(b);
+    if (d > s.snap) {                                // stretched too far -> snaps
+      scene.remove(s.mesh); strands.splice(k, 1);
+      vC.subVectors(b, a).normalize();
+      spray(vB.lerpVectors(a, b, 0.5), vC, 5, 0.9);
+      continue;
+    }
+    s.mesh.position.lerpVectors(a, b, 0.5);
+    s.mesh.position.x += s.ox; s.mesh.position.y += s.oy - s.sag * d; s.mesh.position.z += s.oz;
+    const r = Math.max(0.0012, s.r * (1 - d / s.snap)); // thins as it stretches
+    s.mesh.scale.set(r, r, d);
+    s.mesh.lookAt(b);
+  }
+}
+function clearStrands() { for (const s of strands) scene.remove(s.mesh); strands.length = 0; }
+
+// ---- spine that whips out when the head is ripped ----
+function startSpine(anchorIdx) {
+  if (spine.on) return;
+  spine.on = true; spine.anchor = anchorIdx;
+  const base = P[anchorIdx].p, N = 9;
+  for (let i = 0; i < N; i++) {
+    const p = new THREE.Vector3(base.x, base.y - i * spine.seg, base.z);
+    spine.pts.push({ p: p.clone(), o: p.clone() });
+    const m = new THREE.Mesh(new THREE.SphereGeometry(0.03 - i * 0.0015, 8, 6), boneMat);
+    scene.add(m); dollObjs.push(m); spine.meshes.push(m);
+  }
+  spray(base, vC.set(0, 1, 0), 60, 2.6);
+  bleeders.push({ i: anchorIdx, t: 16 });
+  ripSfx();
+}
+function updateSpine(dt) {
+  if (!spine.on) return;
+  const g = -9.8 * dt * dt;
+  spine.pts[0].p.copy(P[spine.anchor].p);            // top node pinned to the neck
+  spine.pts[0].o.copy(P[spine.anchor].p);
+  for (let i = 1; i < spine.pts.length; i++) {
+    const q = spine.pts[i];
+    const vx = (q.p.x - q.o.x) * 0.98, vy = (q.p.y - q.o.y) * 0.98, vz = (q.p.z - q.o.z) * 0.98;
+    q.o.copy(q.p); q.p.x += vx; q.p.y += vy + g; q.p.z += vz;
+  }
+  for (let it = 0; it < 7; it++) {
+    for (let i = 1; i < spine.pts.length; i++) {
+      const a = spine.pts[i - 1].p, b = spine.pts[i].p;
+      vB.subVectors(b, a); const d = vB.length() || 1e-6, kk = (d - spine.seg) / d;
+      if (i - 1 === 0) b.addScaledVector(vB, -kk);
+      else { a.addScaledVector(vB, kk * 0.5); b.addScaledVector(vB, -kk * 0.5); }
+    }
+    for (const q of spine.pts) if (q.p.y < 0.03) q.p.y = 0.03;
+  }
+  for (let i = 0; i < spine.pts.length; i++) spine.meshes[i].position.copy(spine.pts[i].p);
+  if (Math.random() < 0.3) spray(spine.pts[0].p, vC.set(0, 0.4, 0), 2, 0.7);
+}
+function clearSpine() { for (const m of spine.meshes) scene.remove(m); spine.meshes.length = 0; spine.pts.length = 0; spine.on = false; }
+
+// ---- weapons: sword, gun, heal orb ----
+function buildSword() {
+  const g = new THREE.Group();
+  const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.11, 8).rotateX(Math.PI / 2), gunMat); grip.position.z = 0.03;
+  const guard = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.025, 0.03), metalMat); guard.position.z = -0.03;
+  const blade = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.008, 0.66), metalMat); blade.position.z = -0.38;
+  g.add(grip, guard, blade);
+  const tip = new THREE.Object3D(); tip.position.z = -0.72; g.add(tip);
+  const w = { type: 'sword', mesh: g, tip, held: false, cd: 0 };
+  scene.add(g); weapons.push(w); return w;
+}
+function buildGun() {
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.09, 0.18), gunMat); body.position.set(0, 0, -0.02);
+  const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.2, 10).rotateX(Math.PI / 2), gunMat); barrel.position.set(0, 0.03, -0.14);
+  const grip = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.1, 0.05), gunMat); grip.position.set(0, -0.07, 0.03);
+  g.add(body, barrel, grip);
+  const muzzle = new THREE.Object3D(); muzzle.position.set(0, 0.03, -0.26); g.add(muzzle);
+  const flash = new THREE.Mesh(new THREE.SphereGeometry(0.04, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffcc33 }));
+  flash.position.copy(muzzle.position); flash.visible = false; g.add(flash);
+  const w = { type: 'gun', mesh: g, muzzle, flash, held: false, flashT: 0 };
+  scene.add(g); weapons.push(w); return w;
+}
+function buildHeal() {
+  const g = new THREE.Group();
+  g.add(new THREE.Mesh(new THREE.SphereGeometry(0.06, 16, 12), healMat));
+  g.add(new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.026, 0.026), new THREE.MeshBasicMaterial({ color: 0xffff })));
+  g.add(new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.085, 0.026), new THREE.MeshBasicMaterial({ color: 0xffff })));
+  const w = { type: 'heal', mesh: g, held: false, cd: 0 };
+  scene.add(g); weapons.push(w); return w;
+}
+function spawnWeapons() {
+  if (weapons.length) return;
+  const s = buildSword(); s.mesh.position.set(rig.position.x - 0.7, 1.05, rig.position.z - 0.6);
+  const gn = buildGun(); gn.mesh.position.set(rig.position.x + 0.7, 1.05, rig.position.z - 0.6);
+  const hl = buildHeal(); hl.mesh.position.set(rig.position.x, 1.05, rig.position.z - 0.9);
+}
+function updateWeapons(dt) {
+  for (const w of weapons) {
+    if (w.flash !== undefined) {
+      if (w.flashT > 0) { w.flashT -= dt; w.flash.visible = true; w.flash.scale.setScalar(0.4 + w.flashT * 12); }
+      else w.flash.visible = false;
+    }
+    if (!w.held) { w.mesh.rotation.y += dt * 0.8; w.mesh.position.y += Math.sin(performance.now() * 0.002) * 0.0004; }
+  }
+}
+function swordCut(w, dt) {
+  w.cd -= dt;
+  w.tip.getWorldPosition(vB);
+  if (!w.pt) { w.pt = vB.clone(); return; }
+  vC.subVectors(vB, w.pt); const spd = vC.length() / Math.max(dt, 1e-3); w.pt.copy(vB);
+  if (spd < 2.5 || w.cd > 0) return;
+  vC.normalize();
+  let bi = -1, bd = 0.17;
+  P.forEach((q, i) => { const d = q.p.distanceTo(vB); if (d < bd) { bd = d; bi = i; } });
+  if (bi < 0) return;
+  P[bi].o.addScaledVector(vC, -0.07);
+  spray(P[bi].p, vC, 80, 3.4);
+  sliceSfx();
+  rip(bi);
+  w.cd = 0.22;
+}
+function fireGun(w) {
+  w.muzzle.getWorldPosition(hv);
+  vC.set(0, 0, -1).applyQuaternion(w.mesh.quaternion).normalize();
+  let bi = -1, bestT = 1e9;
+  for (let i = 0; i < P.length; i++) {
+    vA.subVectors(P[i].p, hv);
+    const t = vA.dot(vC);
+    if (t <= 0 || t > 9) continue;
+    const perp = vA.addScaledVector(vC, -t).length();
+    if (perp < P[i].r + 0.09 && t < bestT) { bestT = t; bi = i; }
+  }
+  gunSfx(); w.flashT = 0.06;
+  if (bi < 0) return;
+  const q = P[bi];
+  vB.copy(hv).addScaledVector(vC, bestT);
+  q.o.addScaledVector(vC, 0.16 / Math.sqrt(q.m));
+  spray(vB, vC, 70, 3.4);
+  addHole(pointMesh[bi], vB, vC.clone().negate());
+  dummyHP = Math.max(0, dummyHP - 10);
+}
+function healTouch(w, dt) {
+  w.cd -= dt;
+  w.mesh.getWorldPosition(vB);
+  if (w.cd <= 0 && (vB.distanceTo(P[2].p) < 0.45 || vB.distanceTo(P[1].p) < 0.45)) { healDummy(); w.cd = 1.0; }
+}
+function healDummy() {
+  for (const c of C) c.broken = false;
+  for (const b of bones) {
+    if (b.stump) { scene.remove(b.stump); b.stump = null; }
+    if (b.tip) { scene.remove(b.tip); b.tip = null; }
+  }
+  for (const g of holes) if (g.parent) g.parent.remove(g);
+  holes.length = 0; bleeders.length = 0;
+  clearStrands(); clearSpine();
+  buildSkip();
+  dummyHP = 100; healSfx();
+}
+
+// ---- per-frame gore update ----
 function updateGore(dt) {
   // hands: grab (grip button) = pull limbs, punch (fast swing) = hole + blood
   for (const h of hands) {
@@ -347,6 +532,27 @@ function updateGore(dt) {
     if (click && !h.rs) spawnDoll();
     h.rs = click;
     h.cd -= dt;
+
+    // ---- weapons: grab / use / drop ----
+    const trigger = !!(h.gp && h.gp.buttons[0] && h.gp.buttons[0].pressed);
+    h.fireCd -= dt;
+    if (gripping && !h.weapon && h.held < 0) {
+      for (const w of weapons) {
+        if (w.held) continue;
+        w.mesh.getWorldPosition(vB);
+        if (vB.distanceTo(vA) < 0.24) { w.held = true; h.weapon = w; break; }
+      }
+    }
+    if (!gripping && h.weapon) { h.weapon.held = false; h.weapon = null; }
+    if (h.weapon) {
+      const w = h.weapon;
+      w.mesh.position.copy(vA);
+      h.grip.getWorldQuaternion(w.mesh.quaternion);
+      if (w.type === 'sword') swordCut(w, dt);
+      else if (w.type === 'gun') { if (trigger && h.fireCd <= 0) { fireGun(w); h.fireCd = 0.16; } }
+      else if (w.type === 'heal') healTouch(w, dt);
+      continue;
+    }
 
     if (!gripping) h.held = -1;
     else if (h.held < 0) {
@@ -377,15 +583,15 @@ function updateGore(dt) {
   }
 
   // physics
-  const hs = dt / 2, g = -9.8 * hs * hs;
-  for (let sub = 0; sub < 2; sub++) {
+  const hs = dt / 3, g = -9.8 * hs * hs;
+  for (let sub = 0; sub < 3; sub++) {
     for (const q of P) {
       const vx = (q.p.x - q.o.x) * 0.992, vy = (q.p.y - q.o.y) * 0.992, vz = (q.p.z - q.o.z) * 0.992;
       q.o.copy(q.p);
       q.p.x += vx; q.p.y += vy + g; q.p.z += vz;
     }
-    for (let it = 0; it < 5; it++) {
-      for (const c of C) {                       // joints
+    for (let it = 0; it < 9; it++) {
+      for (const c of C) {                    // joints
         if (c.broken) continue;
         const a = P[c.a], b = P[c.b];
         vB.subVectors(b.p, a.p);
@@ -468,7 +674,7 @@ function updateGore(dt) {
 }
 spawnDoll();
 
-// ---------- HUD (head-locked label) ----------
+// ---- HUD (head-locked label) ----
 const hudCanvas = document.createElement('canvas');
 hudCanvas.width = 512; hudCanvas.height = 96;
 const hudTex = new THREE.CanvasTexture(hudCanvas);
@@ -495,7 +701,7 @@ function drawHud() {
 }
 drawHud();
 
-// ---------- Physics helpers ----------
+// ---- Physics helpers ----
 const velocity = new THREE.Vector3();
 const history = [];
 const tmpA = new THREE.Vector3(), tmpB = new THREE.Vector3(), cp = new THREE.Vector3();
@@ -530,7 +736,7 @@ function snapTurn(angle) {
   rig.position.add(before.sub(after)); // keep the head in place while turning
 }
 
-// ---------- Input ----------
+// ---- Input ----
 const btnState = {};
 let snapLock = false, stepDist = 0, wasGrounded = false;
 
@@ -568,7 +774,7 @@ function readInput(dt) {
   return { moveX, moveY };
 }
 
-// ---------- Main loop ----------
+// ---- Main loop ----
 const clock = new THREE.Clock();
 const headW = new THREE.Vector3(), push = new THREE.Vector3(), moveSum = new THREE.Vector3();
 const fwd = new THREE.Vector3(), right = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0);
@@ -587,7 +793,7 @@ function step(dt) {
   let anyTouch = false;
   for (const h of hands) h.spd = h.valid ? h.grip.position.distanceTo(h.prev) / dt : 0;
 
-  // ----- hands (gorilla mode only) -----
+  // ---- hands (gorilla mode only) ----
   if (gorilla) {
     moveSum.set(0, 0, 0);
     let count = 0;
@@ -651,7 +857,7 @@ function step(dt) {
     }
   }
 
-  // ----- joystick walking -----
+  // ---- joystick walking ----
   if (!gorilla && (input.moveX || input.moveY)) {
     camera.getWorldDirection(fwd);
     fwd.y = 0; fwd.normalize();
@@ -662,7 +868,7 @@ function step(dt) {
     if (wasGrounded && stepDist > 0.7) { footstep(0.6); stepDist = 0; }
   }
 
-  // ----- gravity / air movement -----
+  // ---- gravity / air movement ----
   let grounded = false;
   if (!anyTouch) {
     velocity.y -= CFG.gravity * dt;
@@ -670,10 +876,10 @@ function step(dt) {
     rig.position.addScaledVector(velocity, dt);
   }
 
-  // ----- body collisions (head always; "feet" only in joystick mode) -----
+  // ---- body collisions (head always; "feet" only in joystick mode) ----
   rig.updateMatrixWorld(true);
   const bodyPoints = [[camera.position, CFG.headRadius],
-                      [new THREE.Vector3(camera.position.x, camera.position.y - 0.5, camera.position.z), 0.2]]; // body
+                    [new THREE.Vector3(camera.position.x, camera.position.y - 0.5, camera.position.z), 0.2]]; // body
   if (!gorilla) bodyPoints.push([new THREE.Vector3(camera.position.x, 0, camera.position.z), 0.12]);
   for (const [lp, r] of bodyPoints) {
     worldOf(lp, headW);
@@ -709,7 +915,7 @@ function step(dt) {
 
   // hand color feedback
   hands.forEach(h => {
-    const c = h.touching ? 0x2ee63d : 0xffffff;   // green while touching something
+    const c = h.touching ? 0x2ee63d : 0xffff;   // green while touching something
     h.mesh.material.color.set(c);
     h.mesh.material.emissive.set(c);
   });
