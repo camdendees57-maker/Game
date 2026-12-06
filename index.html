@@ -17,7 +17,7 @@
   #crosshair { position:fixed; top:50%; left:50%; transform:translate(-50%,-50%); z-index:9; pointer-events:none; }
   #crosshair::before, #crosshair::after { content:''; position:absolute; background:rgba(255,255,255,0.6); }
   #crosshair::before { width:2px; height:20px; left:-1px; top:-10px; }
-  #crosshair::after { width:20px; height:2px; left:-10px; top:-1px; }
+  #crosshair::after { width:20px; height:20px; left:-10px; top:-1px; }
   #crosshair-dot { width:4px; height:4px; background:#ff0040; border-radius:50%; position:absolute; top:-2px; left:-2px; }
   #death-screen { position:fixed; inset:0; z-index:100; display:none; justify-content:center; align-items:center; background:rgba(80,0,0,0.85); backdrop-filter:blur(4px); flex-direction:column; gap:20px; }
   #death-screen h1 { color:#ff0040; font-size:64px; text-shadow:0 0 40px rgba(255,0,64,0.6); }
@@ -93,7 +93,7 @@ scene.background = new THREE.Color(0x87ceeb);
 scene.fog = new THREE.Fog(0x87ceeb, 60, 120);
 
 const camera = new THREE.PerspectiveCamera(75, window.innerWidth/window.innerHeight, 0.1, 200);
-camera.position.set(0, 3, 5);
+camera.position.set(0, 1.6, 0);
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setSize(window.innerWidth, window.innerHeight);
@@ -101,6 +101,7 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.xr.enabled = true;
+renderer.xr.setReferenceSpaceType('local-floor');
 document.body.appendChild(renderer.domElement);
 
 // VR Button
@@ -110,10 +111,11 @@ document.body.appendChild(VRButton.createButton(renderer));
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
 controls.dampingFactor = 0.05;
-controls.target.set(0, 2, 0);
+controls.target.set(0, 1.6, 0);
 controls.minDistance = 1;
 controls.maxDistance = 20;
 controls.maxPolarAngle = Math.PI / 2.1;
+controls.update();
 
 // ============================================================
 // LIGHTING
@@ -196,7 +198,6 @@ const physics = new SimplePhysics();
 function buildMap() {
   // Ground
   const groundGeo = new THREE.PlaneGeometry(120, 120, 80, 80);
-  // Add some terrain height variation
   const pos = groundGeo.attributes.position;
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i);
@@ -222,16 +223,6 @@ function buildMap() {
   ground.receiveShadow = true;
   scene.add(ground);
   
-  // Ground physics body
-  const groundBody = {
-    position: new THREE.Vector3(0, -0.5, 0),
-    velocity: new THREE.Vector3(0,0,0),
-    groundY: -0.5,
-    active: false,
-    mesh: null,
-    onGround: false
-  };
-  
   // Trees
   const treePositions = [];
   for (let i = 0; i < 25; i++) {
@@ -244,7 +235,6 @@ function buildMap() {
       for (const t of treePositions) {
         if (t.distanceTo(new THREE.Vector2(x, z)) < 5) { ok = false; break; }
       }
-      // Keep center area clear
       if (Math.abs(x) < 4 && Math.abs(z) < 4) ok = false;
       attempts++;
     } while (!ok && attempts < 50);
@@ -295,7 +285,7 @@ function buildMap() {
     scene.add(rock);
   }
   
-  // Skybox (simple gradient via sphere)
+  // Skybox
   const skyGeo = new THREE.SphereGeometry(90, 32, 32);
   const skyMat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
@@ -346,7 +336,7 @@ function buildMap() {
     scene.add(cloudGroup);
   }
   
-  return groundBody;
+  return;
 }
 
 function createTree(x, z) {
@@ -379,7 +369,6 @@ function createPlatform(x, y, size, color) {
   mesh.receiveShadow = true;
   scene.add(mesh);
   
-  // Supports
   const supGeo = new THREE.CylinderGeometry(0.1, 0.15, y, 6);
   const supMat = new THREE.MeshStandardMaterial({ color: 0x888888, metalness: 0.3 });
   for (let dx = -1; dx <= 1; dx += 2) {
@@ -401,7 +390,6 @@ function createPillar(x, h, z) {
   mesh.receiveShadow = true;
   scene.add(mesh);
   
-  // Top cap
   const capGeo = new THREE.SphereGeometry(0.6, 8, 6, 0, Math.PI*2, 0, Math.PI/2);
   const cap = new THREE.Mesh(capGeo, mat);
   cap.position.set(x, h, z);
@@ -429,7 +417,6 @@ function createBuilding(x, z, w, h) {
   mesh.receiveShadow = true;
   scene.add(mesh);
   
-  // Roof
   const roofGeo = new THREE.ConeGeometry(w * 0.8, 0.8, 4);
   const roofMat = new THREE.MeshStandardMaterial({ color: 0x884422 });
   const roof = new THREE.Mesh(roofGeo, roofMat);
@@ -437,7 +424,6 @@ function createBuilding(x, z, w, h) {
   roof.rotation.y = Math.PI/4;
   scene.add(roof);
   
-  // Windows
   const winMat = new THREE.MeshStandardMaterial({
     color: 0x88ccff,
     emissive: 0x4488aa,
@@ -543,7 +529,6 @@ function createLimb(parentPos, limbType, direction) {
   limb.castShadow = true;
   scene.add(limb);
   
-  // Bloody end
   const stumpMat = new THREE.MeshStandardMaterial({ color: 0x441111, roughness: 0.9 });
   const stump = new THREE.Mesh(new THREE.SphereGeometry(0.08, 4, 4), stumpMat);
   stump.position.copy(limb.position);
@@ -587,7 +572,6 @@ function createLimb(parentPos, limbType, direction) {
 function createGorillaModel(color = 0x4a3728, isPlayer = false) {
   const group = new THREE.Group();
   const dark = new THREE.Color(color).multiplyScalar(0.7);
-  const light = new THREE.Color(color).multiplyScalar(1.3);
   
   // Body
   const bodyGeo = new THREE.CylinderGeometry(0.4, 0.5, 0.7, 10);
@@ -627,7 +611,6 @@ function createGorillaModel(color = 0x4a3728, isPlayer = false) {
     const eye = new THREE.Mesh(new THREE.SphereGeometry(0.03, 6, 6), eyeMat);
     eye.position.set(side * 0.06, 1.15, 0.35);
     group.add(eye);
-    // Eye white
     const white = new THREE.Mesh(new THREE.SphereGeometry(0.04, 6, 6),
       new THREE.MeshStandardMaterial({ color: 0xffffff }));
     white.position.set(side * 0.06, 1.15, 0.33);
@@ -635,7 +618,6 @@ function createGorillaModel(color = 0x4a3728, isPlayer = false) {
   }
   
   // Arms
-  const armGroup = new THREE.Group();
   const armMat = new THREE.MeshStandardMaterial({ color, roughness: 0.7 });
   for (let side = -1; side <= 1; side += 2) {
     const upperArm = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.12, 0.3, 6), armMat);
@@ -652,18 +634,10 @@ function createGorillaModel(color = 0x4a3728, isPlayer = false) {
     lowerArm.castShadow = true;
     group.add(lowerArm);
     
-    // Hand
     const handMat = new THREE.MeshStandardMaterial({ color: 0x5a3a2a, roughness: 0.8 });
     const hand = new THREE.Mesh(new THREE.SphereGeometry(0.08, 6, 6), handMat);
     hand.position.set(side * 0.45, 0.5, 0.2);
     group.add(hand);
-    
-    // Store hand position reference
-    if (isPlayer) {
-      const ref = new THREE.Object3D();
-      ref.position.copy(hand.position);
-      group.add(ref);
-    }
   }
   
   // Legs
@@ -715,7 +689,7 @@ class Player {
     
     // Physics body
     this.body = {
-      position: new THREE.Vector3(0, 1.5, 0),
+      position: new THREE.Vector3(0, 0.8, 0),
       velocity: new THREE.Vector3(0, 0, 0),
       groundY: 0.5,
       active: true,
@@ -731,7 +705,7 @@ class Player {
     
     // Camera mount
     this.cameraMount = new THREE.Object3D();
-    this.cameraMount.position.set(0, 1.1, 0.15);
+    this.cameraMount.position.set(0, 0.7, 0.15);
     this.model.add(this.cameraMount);
     
     // Hand positions (for swing locomotion)
@@ -796,7 +770,6 @@ class Player {
       handle.position.set(0, 0, -0.04);
       this.weaponMesh.add(handle);
     }
-    // Fist = no mesh
     
     this.weaponMesh.position.set(0.25, 0.65, 0.4);
     this.model.add(this.weaponMesh);
@@ -815,7 +788,6 @@ class Player {
     this.updateUI();
     createBloodSplat(this.body.position, { x:0, y:1, z:0 }, amount / 30);
     
-    // Camera shake
     camera.position.x += (Math.random() - 0.5) * 0.1;
     camera.position.y += (Math.random() - 0.5) * 0.05;
     
@@ -830,7 +802,6 @@ class Player {
     document.getElementById('death-screen').style.display = 'flex';
     document.getElementById('death-kills').textContent = this.kills;
     createBloodSplat(this.body.position, { x:0, y:1, z:0 }, 5);
-    // Ragdoll effect - scatter limbs
     createLimb(this.body.position, 'head', { x:0, y:1, z:0 });
     createLimb(this.body.position, 'arm', { x:0.5, y:0.5, z:0 });
     createLimb(this.body.position, 'arm', { x:-0.5, y:0.5, z:0 });
@@ -866,7 +837,6 @@ class Player {
       this.updateUI();
     }
     
-    // Create projectile / hit scan
     this.fireWeapon();
     return true;
   }
@@ -891,7 +861,6 @@ class Player {
     const spread = weapon === 'shotgun' ? 0.15 : 0.02;
     const pellets = weapon === 'shotgun' ? 6 : 1;
     
-    // Recoil
     const recoil = weapon === 'shotgun' ? 0.3 : weapon === 'pistol' ? 0.1 : 0;
     if (recoil) {
       camera.position.add(new THREE.Vector3(0, -recoil * 0.1, recoil * 0.3));
@@ -904,22 +873,18 @@ class Player {
       dir.z += (Math.random() - 0.5) * spread;
       dir.normalize();
       
-      // Hit scan
       const hit = this.raycastHit(dir, range);
       if (hit) {
         if (hit.npc) {
           hit.npc.takeDamage(damage, this);
           createBloodSplat(hit.point, hit.normal, damage / 20);
-          // Cheese pull chance on kill
           if (hit.npc.health <= 0 && CONFIG.cheesePull && Math.random() < 0.4) {
             this.cheesePullLimb(hit.npc, hit.point, dir);
           }
         }
-        // Bullet impact
         this.createImpact(hit.point, hit.normal);
       }
       
-      // Tracer
       if (weapon !== 'fist' && weapon !== 'knife') {
         this.createTracer(camera.position.clone().add(dir.clone().multiplyScalar(0.5)), 
           hit ? hit.point : camera.position.clone().add(dir.clone().multiplyScalar(range)));
@@ -974,13 +939,11 @@ class Player {
   }
   
   cheesePullLimb(npc, point, dir) {
-    // Create a stretchy connection that pulls before detaching
     const limbTypes = ['arm', 'leg', 'head'];
     const type = limbTypes[Math.floor(Math.random() * limbTypes.length)];
     const limb = createLimb(npc.body.position, type, dir);
     if (!limb) return;
     
-    // Stretch effect: create a "cheese pull" strand
     const strandPoints = [];
     const segments = 8;
     for (let i = 0; i <= segments; i++) {
@@ -1001,7 +964,6 @@ class Player {
     scene.add(strand);
     goreDebris.push({ mesh: strand, life: 0.8, maxLife: 0.8 });
     
-    // Blood burst
     createBloodSplat(npc.body.position, dir, 3);
   }
   
@@ -1016,7 +978,7 @@ class Player {
     document.getElementById('kill-counter').textContent = this.kills;
   }
   
-  update(dt) {
+  update(dt, isVR = false) {
     if (!this.alive) return;
     
     // Swing locomotion
@@ -1028,23 +990,21 @@ class Player {
       }
     }
     
-    // Apply swing velocity with ground check
     if (this.body.onGround) {
       this.body.velocity.x += swingForce.x * dt * 5;
       this.body.velocity.z += swingForce.z * dt * 5;
     }
     
-    // Camera bob from movement
     const speed = Math.sqrt(this.body.velocity.x**2 + this.body.velocity.z**2);
     if (speed > 0.5 && this.body.onGround) {
       this.bobPhase += dt * speed * 3;
-      camera.position.y += Math.sin(this.bobPhase) * 0.02 * dt * 60;
+      if (!isVR) {
+        camera.position.y += Math.sin(this.bobPhase) * 0.02 * dt * 60;
+      }
     }
     
-    // Update model position
     this.model.position.copy(this.body.position);
     
-    // Rotate model to face movement direction
     if (speed > 0.5) {
       const targetRot = Math.atan2(this.body.velocity.x, this.body.velocity.z);
       let diff = targetRot - this.model.rotation.y;
@@ -1053,19 +1013,17 @@ class Player {
       this.model.rotation.y += diff * 5 * dt;
     }
     
-    // Update camera
-    const camPos = new THREE.Vector3();
-    this.cameraMount.getWorldPosition(camPos);
-    camera.position.lerp(camPos, 0.3);
+    // Update camera in non-VR mode
+    if (!isVR) {
+      const camPos = new THREE.Vector3();
+      this.cameraMount.getWorldPosition(camPos);
+      camera.position.lerp(camPos, 0.3);
+    }
     
-    // Update hand positions for VR / desktop
     this.leftHand.lastPos.copy(this.leftHand.pos);
     this.rightHand.lastPos.copy(this.rightHand.pos);
     
-    // Attack cooldown
     this.attackCooldown = Math.max(0, this.attackCooldown - dt);
-    
-    // Update UI
     this.updateUI();
   }
 }
@@ -1086,14 +1044,12 @@ class NPC {
       pos.z + (Math.random() - 0.5) * 15
     );
     this.wanderTimer = 0;
-    this.state = 'wander'; // wander, chase, attack
+    this.state = 'wander';
     this.stateTimer = 0;
     
-    // Colors
     const colors = [0x4a3728, 0x5a4738, 0x3a2718, 0x6a5748, 0x2a1718];
     const color = colors[Math.floor(Math.random() * colors.length)];
     
-    // Physics body
     this.body = {
       position: pos.clone(),
       velocity: new THREE.Vector3(0, 0, 0),
@@ -1104,12 +1060,10 @@ class NPC {
     };
     physics.add(this.body);
     
-    // Model
     this.model = createGorillaModel(color, false);
     this.model.position.copy(this.body.position);
     scene.add(this.model);
     
-    // Aggressive NPCs have red eyes
     if (this.type === 'aggressive') {
       this.model.children.forEach(c => {
         if (c.material && c.material.color && c.material.color.getHex() === 0x222222) {
@@ -1125,7 +1079,6 @@ class NPC {
     this.state = 'chase';
     this.stateTimer = 5;
     
-    // Flash red
     this.model.children.forEach(c => {
       if (c.material && c.material.emissive) {
         c.material.emissive.setHex(0xff0000);
@@ -1138,7 +1091,6 @@ class NPC {
       }
     });
     
-    // Update HP bar
     const hpBar = this.model.userData.hpBar;
     if (hpBar) {
       const ratio = this.health / this.maxHealth;
@@ -1162,7 +1114,6 @@ class NPC {
       killer.updateUI();
     }
     
-    // Gore explosion
     createBloodSplat(this.body.position, { x:0, y:1, z:0 }, 4);
     if (CONFIG.goreEnabled) {
       createLimb(this.body.position, 'head', { x: (Math.random()-0.5)*2, y:1, z:(Math.random()-0.5)*2 });
@@ -1176,7 +1127,6 @@ class NPC {
       }
     }
     
-    // Drop ammo
     if (Math.random() < 0.4) {
       const ammoDrop = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.1),
         new THREE.MeshStandardMaterial({ color: 0xffcc00, emissive: 0xffaa00, emissiveIntensity: 0.3 }));
@@ -1187,11 +1137,8 @@ class NPC {
       goreDebris.push({ mesh: ammoDrop, life: 10, maxLife: 10, bobOffset: Math.random() * Math.PI * 2 });
     }
     
-    // Respawn after delay
     setTimeout(() => {
-      if (this.respawn()) {
-        // respawn handled in method
-      }
+      this.respawn();
     }, 5000 + Math.random() * 5000);
   }
   
@@ -1218,7 +1165,6 @@ class NPC {
       pos.z + (Math.random() - 0.5) * 15
     );
     
-    // Reset HP bar
     const hpBar = this.model.userData.hpBar;
     if (hpBar) {
       hpBar.scale.x = 1;
@@ -1235,7 +1181,6 @@ class NPC {
     this.stateTimer -= dt;
     const distToPlayer = this.body.position.distanceTo(playerPos);
     
-    // State transitions
     if (this.type === 'aggressive' && distToPlayer < 20) {
       this.state = 'chase';
       this.stateTimer = 3;
@@ -1254,25 +1199,21 @@ class NPC {
     let speed = 2 + Math.random() * 1.5;
     
     if (this.state === 'attack') {
-      // Attack player
       if (this.attackCooldown <= 0) {
         player.takeDamage(10 + Math.random() * 5, this);
         this.attackCooldown = 1.0;
-        // Attack animation - lunge
         this.body.velocity.y = 3;
         moveDir.copy(playerPos).sub(this.body.position).normalize();
         this.body.velocity.x += moveDir.x * 2;
         this.body.velocity.z += moveDir.z * 2;
       }
       this.attackCooldown -= dt;
-      // Keep facing player
       moveDir.copy(playerPos).sub(this.body.position).normalize();
       speed = 1;
     } else if (this.state === 'chase') {
       moveDir.copy(playerPos).sub(this.body.position).normalize();
       speed = 3 + Math.random();
     } else {
-      // Wander
       this.wanderTimer -= dt;
       if (this.wanderTimer <= 0) {
         this.wanderTarget.set(
@@ -1290,17 +1231,14 @@ class NPC {
       speed = 1 + Math.random();
     }
     
-    // Apply movement
     if (this.body.onGround) {
       this.body.velocity.x += moveDir.x * speed * dt * 5;
       this.body.velocity.z += moveDir.z * speed * dt * 5;
-      // Random jumps
       if (Math.random() < 0.01 * dt * 60) {
         this.body.velocity.y = 4 + Math.random() * 2;
       }
     }
     
-    // Rotate model
     if (moveDir.length() > 0.1) {
       const targetRot = Math.atan2(moveDir.x, moveDir.z);
       let diff = targetRot - this.model.rotation.y;
@@ -1309,16 +1247,13 @@ class NPC {
       this.model.rotation.y += diff * 4 * dt;
     }
     
-    // Update model position
     this.model.position.copy(this.body.position);
     
-    // HP bar always faces camera
     const hpBar = this.model.userData.hpBar;
     if (hpBar) {
       hpBar.lookAt(camera.position);
     }
     
-    // Gore: blood drip while low health
     if (this.health < this.maxHealth * 0.3 && Math.random() < 0.05) {
       createBloodSplat(this.body.position, { x:0, y:1, z:0 }, 0.3);
     }
@@ -1367,7 +1302,6 @@ document.addEventListener('keydown', (e) => {
     player.switchWeapon(parseInt(e.key) - 1);
   }
   if (e.key === 'r' || e.key === 'R') {
-    // Reload (refill ammo)
     const w = player.weapons[player.currentWeapon];
     if (w === 'pistol') player.ammo.pistol = player.maxAmmo.pistol;
     if (w === 'shotgun') player.ammo.shotgun = player.maxAmmo.shotgun;
@@ -1398,7 +1332,6 @@ document.addEventListener('mousemove', (e) => {
   mouseY = e.clientY;
 });
 
-// Respawn button
 document.getElementById('respawn-btn').addEventListener('click', () => {
   player.respawn();
 });
@@ -1421,7 +1354,7 @@ const controllerGrip2 = renderer.xr.getControllerGrip(1);
 controllerGrip2.add(controllerModelFactory.createControllerModel(controllerGrip2));
 scene.add(controllerGrip2);
 
-// Controller visual representation (gorilla hands)
+// Controller visual representation
 function createControllerVisual() {
   const group = new THREE.Group();
   const handMat = new THREE.MeshStandardMaterial({ color: 0x5a3a2a, roughness: 0.8 });
@@ -1444,16 +1377,10 @@ const controllers = {
   right: { hand: controller2, grip: controllerGrip2, pos: new THREE.Vector3(), lastPos: new THREE.Vector3(), grabbing: false, trigger: false }
 };
 
-// Session event listeners
-renderer.xr.addEventListener('sessionstart', () => {
-  document.getElementById('instructions').style.display = 'none';
-  document.getElementById('vr-prompt').style.display = 'none';
-});
-
 // ============================================================
 // INITIALIZE
 // ============================================================
-const groundBody = buildMap();
+buildMap();
 const player = new Player();
 
 // Spawn NPCs
@@ -1482,14 +1409,15 @@ function animate(time) {
   const dt = Math.min((time - lastTime) / 1000, 0.05);
   lastTime = time;
   
-  if (renderer.xr.isPresenting) {
+  const isVR = renderer.xr.isPresenting;
+  
+  if (isVR) {
     // VR mode - update controller positions
     for (const side of ['left', 'right']) {
       const c = controllers[side];
       if (c.hand) {
         c.lastPos.copy(c.pos);
         c.hand.getWorldPosition(c.pos);
-        // Update player hand references
         if (side === 'left') {
           player.leftHand.pos.copy(c.pos);
           player.leftHand.lastPos.copy(c.lastPos);
@@ -1501,8 +1429,19 @@ function animate(time) {
         }
       }
     }
+    
+    // In VR, sync player body position to camera position at ground level
+    const xrCamera = renderer.xr.getCamera(camera);
+    if (xrCamera) {
+      const camWorldPos = new THREE.Vector3();
+      xrCamera.getWorldPosition(camWorldPos);
+      player.body.position.x = camWorldPos.x;
+      player.body.position.z = camWorldPos.z;
+      // Keep player body model at correct height
+      player.body.position.y = Math.max(player.body.position.y, 0.5);
+    }
   } else {
-    // Desktop mode - update from keyboard/mouse
+    // Desktop mode - keyboard movement
     const moveDir = new THREE.Vector3();
     const forward = new THREE.Vector3(0, 0, -1);
     forward.applyQuaternion(camera.quaternion);
@@ -1524,10 +1463,9 @@ function animate(time) {
       player.body.velocity.z += moveDir.z * CONFIG.playerSpeed * dt * 8;
     }
     
-    // Mouse look for OrbitControls
     controls.update();
     
-    // Desktop hand positions (follow camera)
+    // Desktop hand positions follow camera
     const camForward = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
     const camRight = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion);
     player.leftHand.pos.copy(camera.position).add(camForward.clone().multiplyScalar(0.5)).add(camRight.clone().multiplyScalar(-0.3));
@@ -1535,7 +1473,6 @@ function animate(time) {
     player.rightHand.pos.copy(camera.position).add(camForward.clone().multiplyScalar(0.5)).add(camRight.clone().multiplyScalar(0.3));
     player.rightHand.pos.y -= 0.2;
     
-    // Desktop attack with mouse held
     if (mouseDown && player.alive) {
       player.attack();
     }
@@ -1545,7 +1482,7 @@ function animate(time) {
   physics.update(dt);
   
   // Player update
-  player.update(dt);
+  player.update(dt, isVR);
   
   // NPC update
   for (const npc of npcs) {
@@ -1604,7 +1541,6 @@ function animate(time) {
     p.mesh.position.y = p.pos.y + Math.sin(p.bobPhase) * 0.1;
     p.mesh.rotation.y += dt * 2;
     
-    // Collision with player
     if (player.alive && p.mesh.position.distanceTo(player.body.position) < 0.8) {
       if (p.type === 'health') {
         player.health = Math.min(player.maxHealth, player.health + 30);
@@ -1618,7 +1554,6 @@ function animate(time) {
       }
       scene.remove(p.mesh);
       pickups.splice(i, 1);
-      // Respawn pickup later
       setTimeout(spawnPickup, 5000 + Math.random() * 5000);
     }
   }
@@ -1631,11 +1566,23 @@ function animate(time) {
     if (deadNpc) deadNpc.respawn();
   }
   
-  // Ambient sounds effect via DOM (simple)
-  // (VR audio would need Web Audio API - keeping it visual for simplicity)
-  
   renderer.render(scene, camera);
 }
+
+// Handle XR session events
+renderer.xr.addEventListener('sessionstart', () => {
+  document.getElementById('instructions').style.display = 'none';
+  document.getElementById('vr-prompt').style.display = 'none';
+  controls.enabled = false;
+  // Reset player position for VR
+  player.body.position.set(0, 0.8, 0);
+  player.body.velocity.set(0, 0, 0);
+});
+
+renderer.xr.addEventListener('sessionend', () => {
+  controls.enabled = true;
+  document.getElementById('instructions').style.display = 'block';
+});
 
 renderer.setAnimationLoop(animate);
 
@@ -1655,7 +1602,6 @@ console.log('🦍 GORILLA GORE VR loaded!');
 console.log('Controls: WASD=move, Mouse=look, Click=attack, 1-4=weapons, Space=jump, R=reload');
 console.log('VR: Put on headset and click "Enter VR"');
 
-// Show VR prompt after a moment
 setTimeout(() => {
   const vrPrompt = document.getElementById('vr-prompt');
   if (!renderer.xr.isPresenting) {
